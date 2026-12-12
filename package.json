@@ -1,0 +1,17 @@
+{
+  "name": "@mooling0602/dsh-cua-linux",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Linux computer use for DeepSeek Harness Desktop via Cua Driver MCP",
+  "repository": "github:Mooling0602/dsh-cua-linux",
+  "type": "module",
+  "os": ["linux"],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp": "0.3.0-rc.1"
+  }
+}
