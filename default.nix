@@ -1,7 +1,7 @@
-{ lib, callPackage, stdenvNoCC, nodejs_24, provider, driver ? callPackage ./driver.nix { } }:
+{ lib, callPackage, stdenvNoCC, nodejs_24, provider }:
 let
   manifest = lib.importJSON ./package.json;
-  peer = "@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp";
+  helper = callPackage ./helper.nix { };
 in
 stdenvNoCC.mkDerivation {
   pname = "dsh-cua-linux";
@@ -15,13 +15,13 @@ stdenvNoCC.mkDerivation {
     cp ${./package.json} "$out/package.json"
     cp ${./index.js} "$out/index.js"
     cp -r ${./locale} "$out/locale"
-    ln -s ${provider} "$out/node_modules/${peer}"
-    ln -s ${lib.getExe driver} "$out/bin/cua-driver"
+    ln -s ${provider} "$out/node_modules/@deepseek-ai/dsh-cua"
+    ln -s ${helper}/bin/dsh-cua-atspi "$out/bin/dsh-cua-atspi"
     runHook postInstall
   '';
   doInstallCheck = true;
   installCheckPhase = ''
-    ${lib.getExe nodejs_24} ${./test.mjs} "$out"
+    ${lib.getExe nodejs_24} --expose-internals ${./test.mjs} "$out"
   '';
   meta.platforms = [ "x86_64-linux" ];
 }

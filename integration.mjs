@@ -1,0 +1,142 @@
+// Opt-in test: run ONLY inside an isolated desktop with a disposable Zenity
+// --entry fixture. Usage: node integration.mjs /absolute/plugin/directory PID
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const [directory, selector] = process.argv.slice(2)
+assert(isAbsolute(directory ?? ''), 'Expected the absolute path to the installed Linux plugin')
+assert(/^[1-9]\d*$/.test(selector) && Number(selector) <= 0x7fffffff, 'Expected the fixture PID')
+const installed = createRequire(join(directory, 'package.json'))
+const cua = createRequire(installed.resolve('@deepseek-ai/dsh-cua/package.json'))
+const load = name => import(pathToFileURL(cua.resolve(`@deepseek-ai/${name}`)))
+
+// Use an in-memory permission store (no profileContext) and a fresh DSH home.
+const home = await mkdtemp(join(tmpdir(), 'cua-linux-integration-'))
+process.env.DSH_HOME = home
+delete process.env.DSH_PROFILE
+delete process.env.DSH_PROFILE_DIR
+try {
+  const { Context } = await load('cordis')
+  const ctx = new Context()
+  try {
+    await exercise(ctx)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+} finally {
+  await rm(home, { recursive: true, force: true })
+}
+
+async function exercise(ctx) {
+  const testkit = await load('dsh-agent-loop-testkit')
+  const { CapabilitiesResult, NativeAppsResult, ActionResult } = await load('dsh-cua/protocol')
+  await testkit.mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await testkit.mountAgentLoopTestHarness(ctx)
+  for (const name of ['dsh-computer-use', 'dsh-subprocess-local', 'dsh-user-questions']) {
+    await ctx.plugin((await load(name)).default)
+  }
+  const plugin = await import(pathToFileURL(installed.resolve(installed('./package.json').name)))
+  await ctx.plugin((await load('dsh-sandbox-local')).default)
+  // The test already runs inside an isolated desktop container, like the
+  // upstream composition fixture. This policy is local to this test Context.
+  await ctx.plugin((await load('dsh-sandbox-policy')).default, { workspaceRoot: home, mode: 'danger-full-access' })
+  const standard = await ctx.plugin(plugin, {})
+  const program = await ctx.agents.create({ sessionId: 'cua-linux-standard', meta: { cwd: home } })
+  assert(ctx.tools.get('cua_run_code', program.agent), 'Missing standard CUA tool')
+  const code = `const caps = await cua.getCapabilities(); const apps = await cua.listApps();
+    if (caps.platform === 'linux' && apps.some(app => app.pid === ${selector})) inspect('linux-atspi-ready')`
+  const batch = await ctx.tools.execute({
+    agent: program.agent, signal: AbortSignal.timeout(15000), calls: [{
+      type: 'tool-call', id: 'linux-standard', name: 'cua_run_code',
+      arguments: JSON.stringify({ code, description: 'Check Linux computer use' }),
+    }],
+  })
+  assert.match(JSON.stringify(batch.results[0].result.content), /linux-atspi-ready/)
+  console.log('cua_run_code: Linux application discovery passed')
+  await program.dispose()
+  await standard.dispose()
+  const mounted = await ctx.plugin(plugin, { agentPreset: false, blockSystemInput: true })
+  assert.equal(ctx.computerUse.providerName, 'dsh-cua')
+  assert(ctx.get('cuaAccess'), 'Missing native application consent service')
+  assert.deepEqual(await ctx.cuaAccess.systemStatus(), {
+    platform: 'linux', accessibility: true, screenRecording: false, helper: { name: 'AT-SPI' },
+  })
+
+  const choices = ['Deny', 'Allow for this session']
+  let prompts = 0
+  ctx.on('user-questions/request', async ({ questions }) => {
+    assert.equal(questions.length, 1)
+    const [{ id, options }] = questions
+    assert.equal(id, 'cua-app-access')
+    const choice = choices[prompts++]
+    assert(options.some(option => option.label === choice), 'Unexpected approval prompt')
+    console.log(`cua-app-access: ${choice}`)
+    return { answers: [{ id, selected: [choice] }] }
+  })
+
+  let sequence = 0
+  async function call(agent, method, params = {}, expectedError) {
+    const batch = await ctx.tools.execute({
+      agent, signal: AbortSignal.timeout(15_000), calls: [{
+        type: 'tool-call', id: `linux-${++sequence}`, name: 'cua',
+        arguments: JSON.stringify({ method, params }),
+      }],
+    })
+    assert.equal(batch.results.length, 1)
+    const { result } = batch.results[0]
+    const message = `${method}: ${JSON.stringify(result.content).slice(0, 800)}`
+    assert.equal(result.isError, Boolean(expectedError), message)
+    if (expectedError) assert.match(message, expectedError)
+    console.log(`cua.${method}: ${expectedError ? 'denied as expected' : 'ok'}`)
+    return result.value
+  }
+
+  const first = await ctx.agents.create({ sessionId: 'cua-linux-denied' })
+  const caps = CapabilitiesResult.parse(await call(first.agent, 'getCapabilities'))
+  assert.equal(caps.platform, 'linux')
+  assert.equal(caps.systemInput, false)
+  assert(!caps.methods.includes('screenshot'))
+  const apps = NativeAppsResult.parse(await call(first.agent, 'listApps'))
+  assert(apps.some(app => app.pid === Number(selector)), `Fixture PID ${selector} not in listApps`)
+  await call(first.agent, 'getApp', { selector }, /APP_ACCESS_DENIED/)
+  assert.equal(prompts, 1)
+  await first.dispose()
+
+  const second = await ctx.agents.create({ sessionId: 'cua-linux-approved' })
+  const { agent } = second
+  const { appHandle } = await call(agent, 'getApp', { selector })
+  assert.equal(prompts, 2)
+  const windows = await call(agent, 'listWindows', { appHandle })
+  assert.equal(windows.length, 1, 'Expected exactly one fixture window')
+  const target = { appHandle, windowId: windows[0].windowId }
+  await call(agent, 'getState', { ...target, windowId: 'not-this-window' }, /WINDOW_NOT_FOUND/)
+  const before = await call(agent, 'getState', target)
+  const entry = before.tree.match(/^\s*\[(e\d+)\]\s+text box\b/m)
+  assert(entry, 'No text box in the fixture tree')
+  const value = 'ViaDSH123'
+  const edit = await call(agent, 'setValue', {
+    ...target, snapshotId: before.snapshotId, elementId: entry[1], value,
+  })
+  assert(ActionResult.parse(edit).dispatched, 'Text edit was not dispatched')
+  const after = await call(agent, 'getState', target)
+  assert(after.tree.includes(value), 'The new tree did not contain the edited value')
+  await call(agent, 'invoke', { ...target, snapshotId: before.snapshotId, elementId: entry[1] }, /STALE_SNAPSHOT/)
+  const ok = after.tree.match(/^\s*\[(e\d+)\]\s+button "OK"/m)
+  assert(ok, 'No OK button in the refreshed fixture tree')
+  const actions = await call(agent, 'listActions', { ...target, snapshotId: after.snapshotId, elementId: ok[1] })
+  assert(actions.some(name => name.toLowerCase() === 'click'))
+  const click = await call(agent, 'invoke', {
+    ...target, snapshotId: after.snapshotId, elementId: ok[1],
+  })
+  assert(ActionResult.parse(click).dispatched, 'OK was not dispatched')
+  assert.equal(prompts, 2)
+  await second.dispose()
+  await mounted.dispose()
+  assert.equal(ctx.computerUse.providerName, undefined)
+  assert.equal(ctx.tools.get('cua'), undefined)
+  console.log(`dsh-cua linux: session consent, ${value} readback, OK and teardown passed`)
+}

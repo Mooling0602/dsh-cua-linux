@@ -5,7 +5,7 @@
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
   in {
-    packages.${system}.default = pkgs.callPackage ./driver.nix { };
+    packages.${system}.default = pkgs.callPackage ./helper.nix { };
     lib.mkBackend = { pkgs, provider }: pkgs.callPackage ./default.nix { inherit provider; };
   };
 }

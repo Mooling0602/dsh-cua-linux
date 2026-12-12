@@ -1,39 +1,53 @@
 # dsh-cua-linux
 
-An experimental Linux component for the **Computer use** bundle in DeepSeek
+An experimental Linux backend for the **Computer use** bundle in DeepSeek
 Harness Desktop. This is a downstream integration, not an official DeepSeek
 package or a standalone plugin to install into a profile.
 
-`cua-linux` delegates registration, MCP tool discovery and shutdown to DSH's
-`@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp` provider. It
-starts a pinned [Cua Driver](https://github.com/trycua/cua) over stdio. Only
-one computer-use provider can run at a time. Disable and re-enable the bundle
-to reconnect after a driver failure.
+`cua-linux` registers through DSH's own `installCua` API, the same entry point
+the official macOS and Windows providers use. It therefore keeps the shared
+behaviour of Computer Use: per-application consent, revocation, saved grants,
+`cua_run_code` in the `ptc` preset, the raw `cua` tool in a preset-free
+composition, window previews, operation animations and the Linux permission
+panel. It does not use MCP and does not run a separate driver daemon.
 
-## Access and limitations
+Operations go to applications through **AT-SPI**, the accessibility bus that
+GTK/Qt applications already expose on Wayland and X11. `helper.py` opens a
+private D-Bus connection per Agent and speaks the native JSONL protocol that
+DSH's `NativeClient` expects. Every application handle is bound to the
+accessibility bus instance, the application's unique bus name, its object path
+and its PID, so a restarted application asks for consent again.
 
-Enabling the bundle can grant **desktop-wide** input and screenshot access.
-Use a dedicated desktop for testing. The MCP tools are not the Windows/macOS
-`cua_run_code` API. DSH's native per-app consent, system input preference,
-preview and pointer animations do not mediate them. Do not substitute desktop
-input for a failed window-scoped action without explicit authorization.
+Supported: `getCapabilities`, `permissionStatus`, `listApps`, `findApps`,
+`getApp`, `listWindows`, `getState`, `listActions`, `getActionSchema`,
+`performAction`, `invoke`, `click` (single plain element click), `setValue`
+(editable text only) and `applicationIcons` (none).
 
-Wayland support is experimental. Window tools depend on the app's AT-SPI
-implementation. Global input and capture depend on compositor protocols and
-portal permissions. The wrapper supplies `wtype`, `grim` and ImageMagick and
-defaults `CUA_DRIVER_RS_ENABLE_WAYLAND` to `1`. It does not install extensions,
-change desktop permissions or start a separate daemon. The driver's upstream
-telemetry defaults apply.
+## Limitations
+
+There is no screenshot, no global keyboard or mouse input, no coordinate click
+and no window activation or launching. `getState` returns a full tree, not a
+diff, and reports global window bounds as `0` when the toolkit does not expose
+them on Wayland. Element handles are rejected as `STALE_SNAPSHOT` after any
+new read, when their parent chain changed, or when the role or name changed.
+`performAction` accepts only an exact advertised action name without an
+argument; `invoke` only uses actions named click, press, activate, toggle or
+open, never an unrelated first action such as `window.close`.
+
+This backend never falls back to desktop-wide input. Applications without
+AT-SPI (electron apps started with accessibility disabled, most terminals,
+games, canvas-only UIs) are simply out of reach.
 
 ## Packaging
 
-Target: x86_64 Linux, DSH 0.3.0-rc.1 and Cua Driver 0.73.7. The flake's default
-package is the driver only. To assemble the Host component from this source,
-pass the existing DSH provider directory, including its dependency links:
+Target: x86_64 Linux, DSH 0.3.0-rc.1. The flake's default package is the
+wrapper around the D-Bus helper (Python with `dbus-python`). To assemble the
+Host component, pass the shared CUA package directory, including its
+dependency links:
 
 ```nix
 pkgs.callPackage ./default.nix {
-  provider = "${dshRoot}/packages/experimental/computer-use-cua-driver-mcp";
+  provider = "${dshRoot}/packages/experimental/cua";
 }
 ```
 
@@ -44,10 +58,33 @@ and insert the following entry alongside the other platform providers:
 ```yaml
 - id: cua-linux
   name: '@mooling0602/dsh-cua-linux'
+  inject: [cuaInputPreference]
   disabled: !!js process.platform !== 'linux'
+  config:
+    agentPreset: ptc
 ```
 
-The install check verifies the provider version, entry point and translations
-without accessing a display. To test interactively, use an isolated session,
-check `check_permissions`, enumerate a test window with `list_windows` and
-verify its accessibility tree with `get_window_state` before attempting input.
+The Linux provider imports `@deepseek-ai/dsh-cua` from its own `node_modules`.
+Make that link, and the bundle's, point at the same directory: `CuaAccess`
+must be a single module instance, and a Desktop build that patches the
+permission union has to patch the copy both sides resolve to.
+
+The install check needs no display, accessibility bus or permission prompt. It
+runs the fixed entry point, the translator checks and a helper exchange that
+must report AT-SPI as unavailable with no session bus.
+
+## Testing
+
+`integration.mjs` is opt-in and only drives a disposable window:
+
+```sh
+node --expose-internals integration.mjs /absolute/plugin/directory PID
+```
+
+Run it inside a throwaway desktop session with a `zenity --entry` fixture of
+that PID. It exercises the real Cordis composition, the default `cua_run_code`
+path, `CuaAccess.systemStatus()`, denial then approval in a fresh session,
+window enumeration, a rejected foreign window, text write and readback, a
+rejected stale snapshot, action listing, invoke and teardown. It mounts
+`danger-full-access` only inside that isolated test Context; the outer
+container is the security boundary.
