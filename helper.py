@@ -395,7 +395,8 @@ class Desktop:
                 for entry in virtualscreen.desktop_entries().values():
                     if (query.casefold() in entry['name'].casefold()
                             and entry['name'].casefold() not in running):
-                        matches.append(dict(id=entry['id'], name=naming.world_name(entry['name'], virtual.display_name),
+                        matches.append(dict(id=entry['id'], identity=None,
+                                            name=naming.world_name(entry['name'], virtual.display_name),
                                             isRunning=False))
             if query and len(matches) > params['maxAppMatches']:
                 raise Refusal('TOO_MANY_MATCHES', 'Use a more specific application query')
