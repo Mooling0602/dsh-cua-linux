@@ -193,6 +193,7 @@ class PendingLaunchTests(TestCase):
         reply = self.desktop.request('getApp', {'selector': 'firefox'})
         self.assertFalse(reply['running'])
         self.assertTrue(reply['appHandle'])
+        self.assertRegex(reply['authorization']['id'], r'^[a-f0-9]{64}$')
         self.session.launch_entry.assert_not_called()
         return reply['appHandle']
 

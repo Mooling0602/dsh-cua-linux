@@ -307,10 +307,13 @@ class Desktop:
                 world = self.worlds['virtual']
                 name = naming.world_name(entry['name'], world.display_name)
                 executable = shutil.which(entry['argv'][0]) or entry['argv'][0]
+                # The Host requires a sha256 identity; a desktop entry id such
+                # as "firefox" is only the selector, not an application id.
+                key = digest('linux-pending', world.label, entry['id'])
                 handle = secrets.token_hex(16)
                 self.apps[handle] = dict(kind='pending', entry=entry, world=world,
-                                         key=entry['id'], name=name)
-                return self.app_result(handle, name, entry['id'], executable, running=False)
+                                         key=key, name=name)
+                return self.app_result(handle, name, key, executable, running=False)
         if len(matches) != 1:
             raise Refusal('APP_NOT_FOUND' if not matches else 'AMBIGUOUS_APP', 'Select one running app by id')
         match = matches[0]
