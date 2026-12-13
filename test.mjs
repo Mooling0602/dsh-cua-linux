@@ -38,9 +38,11 @@ try {
   }
 } finally { check.stdin.end() }
 const [status, caps, invalid, screenshot, point, key] = replies
-assert.deepEqual(status.result, { platform: 'linux', helper: { name: 'AT-SPI' }, accessibility: false, screenRecording: false })
+assert.deepEqual(status.result, { platform: 'linux', helper: { name: 'AT-SPI' }, accessibility: false, screenRecording: false, systemInput: false })
 assert.equal(caps.result.permissions.accessibility, false)
+assert.equal(caps.result.permissions.systemInput, false)
 assert.equal(invalid.error.code, 'APP_ACCESS_REQUIRED')
 assert.equal(screenshot.error.code, 'APP_ACCESS_REQUIRED')
 assert.equal(point.error.code, 'APP_ACCESS_REQUIRED')
-assert.equal(key.error.code, 'UNSUPPORTED_OPERATION')
+// Input is routed through a selected application, so the handle is checked first.
+assert.equal(key.error.code, 'APP_ACCESS_REQUIRED')
