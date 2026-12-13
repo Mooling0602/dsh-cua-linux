@@ -326,6 +326,7 @@ class Desktop:
             row = max(candidates, key=lambda item: item['bounds']['width'] * item['bounds']['height'])
         bounds = row['bounds']
         if world.virtual:
+            self.offer_preview()
             if bounds['width'] > 0 and bounds['height'] > 0:
                 self.preview.focus(name, bounds)
             return
@@ -362,6 +363,10 @@ class Desktop:
 
     def discover(self):
         for world in self.world_list():
+            # Enumerating applications must not boot the virtual screen: its
+            # session starts when an application is launched or observed there.
+            if world.virtual and world.session is None:
+                continue
             for entry in self.discover_world(world):
                 yield entry
 
@@ -773,7 +778,6 @@ class Desktop:
         return dict(permissions=status, sessionLocked=None)
 
     def operation(self, method, params):
-        self.offer_preview()
         if method in STATUS:
             self.scope(self.worlds['real'])
             try:
