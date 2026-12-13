@@ -46,6 +46,30 @@ class VisualApplicationTests(TestCase):
         rows = self.desktop.request('listApps', {})
         self.assertEqual([row['name'] for row in rows], ['微信（真机）'])
 
+    def test_frame_only_atspi_app_downgrades_to_visual(self):
+        self.enterContext(patch.object(Desktop, 'discover', return_value=[
+            (dict(id='atspi', identity='atspi', name='微信', isRunning=True, pid=42),
+             ('peer', '/root'), '/usr/bin/wechat', self.desktop.worlds['real'])]))
+        self.enterContext(patch.object(Desktop, 'children', return_value=[]))
+        reply = self.desktop.request('getApp', {'selector': 'atspi'})
+        self.assertEqual(reply['name'], '微信（真机·视觉）')
+        handle = reply['appHandle']
+        self.assertEqual(self.desktop.apps[handle]['kind'], 'visual')
+        self.assertEqual([row['name'] for row in self.desktop.request('listApps', {})],
+                         ['微信（真机·视觉）'])
+
+    def test_atspi_app_with_child_nodes_stays_accessible(self):
+        self.enterContext(patch.object(Desktop, 'discover', return_value=[
+            (dict(id='atspi', identity='atspi', name='微信', isRunning=True, pid=42),
+             ('peer', '/root'), '/usr/bin/wechat', self.desktop.worlds['real'])]))
+        frames = {('peer', '/root'): [('peer', '/frame')],
+                  ('peer', '/frame'): [('peer', '/child')]}
+        self.enterContext(patch.object(Desktop, 'children',
+                                       side_effect=lambda ref: frames.get(ref, [])))
+        self.enterContext(patch.object(Desktop, 'call', return_value='push button'))
+        reply = self.desktop.request('getApp', {'selector': 'atspi'})
+        self.assertEqual(self.desktop.apps[reply['appHandle']]['kind'], 'atspi')
+
     def test_windows_are_window_contract_rows(self):
         handle, _ = self.app()
         rows = self.desktop.request('listWindows', {'appHandle': handle})

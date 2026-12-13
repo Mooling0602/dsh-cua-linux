@@ -13,7 +13,7 @@ Every application name carries its world. Prefer the virtual screen for new work
 
 1. `findApps` with a name; pass the returned `id` to `getApp`.
 2. An installed entry that is not running is listed as `name (虚拟屏)`. `getApp` with its `id` launches it inside the virtual screen and returns a handle once its window exists.
-3. Visible windows of processes that expose no AT-SPI app appear as `title（真机·视觉）` or `title（虚拟屏·视觉）`; they are selectable by id while running.
+3. Visible windows of processes that expose no AT-SPI app appear as `title（真机·视觉）` or `title（虚拟屏·视觉）`; they are selectable by id while running. An AT-SPI app that exposes only a frame with no readable child is downgraded to this kind of handle when selected.
 4. `listWindows` returns every window of the selected process.
 
 ## AT-SPI applications

@@ -35,6 +35,9 @@ list instead. Their handles are window-level: `listWindows`, `getState`,
 with `UNSUPPORTED_OPERATION`. They are named with `（真机·视觉）` or
 `（虚拟屏·视觉）`; a screenshot is required before each point operation, and the
 frame is invalidated when the window moves, resizes or is replaced.
+An AT-SPI application whose frames expose no readable child node (for example
+an Electron window with accessibility disabled) is downgraded to the same
+window-level handle when it is selected.
 
 Supported: `getCapabilities`, `permissionStatus`, `listApps`, `findApps`,
 `getApp`, `listWindows`, `getState`, `listActions`, `getActionSchema`,

@@ -255,6 +255,7 @@ class Desktop:
         self.annotations = annotate.Annotations()
         self.preview = annotate.Preview()
         self.rows = {}
+        self.barren = set()
 
     def enable_virtual(self, size='1280x720'):
         """Provide the virtual screen in addition to the real desktop."""
@@ -354,6 +355,27 @@ class Desktop:
         # Never follow an embedded subtree into a different application's bus connection.
         return [(peer, path) for peer, path in self.call(ref, 'Accessible', 'GetChildren') if peer == ref[0]]
 
+    def frames_only(self, ref):
+        """True when every frame exposes no readable child node."""
+        try:
+            frames = self.children(ref)
+            for frame in frames:
+                for child in self.children(frame):
+                    if child[1] == '/org/a11y/atspi/null':
+                        continue
+                    try:
+                        if self.call(child, 'Accessible', 'GetRoleName'):
+                            return False
+                    except BusLost:
+                        raise
+                    except dbus.DBusException:
+                        continue
+            return True
+        except BusLost:
+            raise
+        except dbus.DBusException:
+            return False
+
     def identity(self, ref):
         peer, path = ref
         pid = int(self.rpc((DBUS, DBUS_PATH), DBUS, 'GetConnectionUnixProcessID', 's', [peer]))
@@ -425,7 +447,7 @@ class Desktop:
         query = params.get('query') or ''
         if query.isspace():
             raise Refusal('INVALID_QUERY', 'Enter a non-blank application query')
-        atspi = list(self.discover())
+        atspi = [entry for entry in self.discover() if entry[0]['id'] not in self.barren]
         visual = self.visual_rows(atspi)
         if method != 'getApp':
             matches = []
@@ -466,6 +488,12 @@ class Desktop:
             raise Refusal('APP_NOT_FOUND' if not matches else 'AMBIGUOUS_APP', 'Select one running app by id')
         match = matches[0]
         row, world = match['row'], match['world']
+        if 'visual' not in match and self.frames_only(match['ref']):
+            rows = [raw for raw in self.visual_windows(world) if raw['pid'] == row['pid']]
+            if rows:
+                row, description = self.visual_entry(world, row['pid'], rows)
+                self.barren.add(match['row']['id'])
+                match = dict(row=row, visual=description, world=world)
         self.scope(world)
         handle = secrets.token_hex(16)
         if 'visual' in match:
