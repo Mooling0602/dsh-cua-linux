@@ -10,16 +10,10 @@ export const Config = CuaConfig
 const baseMethods = ['getCapabilities', 'listApps', 'findApps', 'getApp', 'listWindows', 'getState',
   'listActions', 'getActionSchema', 'performAction', 'invoke', 'click', 'setValue', 'screenshot']
 const inputMethods = ['mouseMove', 'toggleMouse', 'typeText', 'pressKey', 'sendKeyEvent']
-const notes = (methods) => `Linux: only ${methods.join(', ')} are available. Select a running app by id or name from findApps.
-AT-SPI apps expose elements: read getAccessibilityTree, then use element ids. Visual apps (named with （…·视觉）)
-have no tree: read getState, take getScreenshot, and use coordinate clicks; element operations are refused.
-The virtual screen（虚拟屏）always accepts pointer and keyboard input because it cannot reach the user's desktop;
-the real desktop（真机）requires enabling "Allow requests to use the system mouse and keyboard" in Computer use settings. For real-desktop typing use typeText(text, { useSystemInput: true }) with printable ASCII only; omit the option on the virtual screen.
-A coordinate click needs a fresh screenshot of the same window; the frame is consumed when the window moves or changes.
-Virtual-screen typeText accepts arbitrary Unicode. Re-read after changes; trees are full, not diffs.
-Two worlds exist: applications already running on the user's desktop are shared and observing them affects the user;
-installed applications start in a private virtual-screen session the agent owns. No foreground switching or clipboard paste.
-Load the dsh-cua-linux-doc skill for the full workflow.`
+const notes = (methods) => `Linux: only ${methods.join(', ')} are available. Load dsh-cua-linux-doc before driving applications.
+Check the screen and isRunning in findApps, then select by id. Selecting a stopped app launches it on the virtual screen, which shares the user's files but not their input devices.
+Prefer AT-SPI elements from getAccessibilityTree. Without a tree, use getScreenshot and coordinate clicks. Take a fresh screenshot of the same window before each point operation. Recheck after changes; trees are full, not diffs.
+Shared desktop pointer and keyboard injection requires the user's system input setting and useSystemInput: true on every call. Use typeText(text, { useSystemInput: true }) for printable ASCII. On the virtual screen omit the flag; typeText accepts Unicode. No foreground switching or clipboard paste.`
 
 // One private stream per Agent or permission query. NativeClient owns request
 // framing, deadlines, cancellation, cleanup and application handle lifetimes.
@@ -51,7 +45,7 @@ export function apply(ctx, config) {
   ctx.inject(['skills'], (ctx) => {
     ctx.skills.register({
       name: 'dsh-cua-linux-doc',
-      description: 'How to use this Linux CUA backend: AT-SPI elements, window screenshots, coordinate clicks for apps without an accessibility tree, the Agent-owned virtual screen, and typing. Load before driving Linux applications, especially ones named （…·视觉）.',
+      description: 'Load before driving Linux applications. Covers screen selection, accessibility actions, screenshot-based clicks and keyboard input.',
       source: 'runtime', provider: 'cua-linux',
       content: readFileSync(skillPath, 'utf8').trimEnd(),
     })

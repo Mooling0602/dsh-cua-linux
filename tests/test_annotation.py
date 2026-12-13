@@ -63,6 +63,18 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(naming.world_name('KWrite', '虚拟屏'), 'KWrite (虚拟屏)')
         self.assertEqual(naming.world_name('微信', '虚拟屏'), '微信（虚拟屏）')
 
+    def test_native_labels_follow_message_locale(self):
+        with patch.dict(os.environ, {'LANG': 'zh_CN.UTF-8'}, clear=True):
+            self.assertEqual(preview.screen_title(1280, 720), '虚拟屏 1280×720')
+            self.assertEqual(naming.world_label(True, visual=True), '虚拟屏·视觉')
+            os.environ['LC_MESSAGES'] = 'en_GB.UTF-8'
+            self.assertEqual(preview.screen_title(1280, 720), 'Virtual screen 1280×720')
+            self.assertEqual(naming.world_label(True, visual=True), 'Virtual screen · Visual')
+            os.environ['LC_ALL'] = 'zh-Hans'
+            self.assertEqual(naming.world_label(False), '真机')
+            os.environ['LC_ALL'] = 'fr_FR.UTF-8'
+            self.assertEqual(naming.world_label(False), 'Shared desktop')
+
 
 class IndicatorTests(unittest.TestCase):
     def test_window_events_track_pid_title_and_size(self):

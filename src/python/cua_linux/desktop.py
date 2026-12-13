@@ -211,7 +211,7 @@ class Desktop:
         # The window title changes with the document; the desktop entry's Name
         # is the application identity the user is being asked to authorize.
         base = application_name(app_id, title, executable) or title or app_id or str(pid)
-        label = naming.world_name(base, f'{world.display_name}·视觉')
+        label = naming.world_name(base, naming.world_label(world.virtual, visual=True))
         key = digest('linux-visual', world.label, pid, main.get('app'))
         row = dict(id=key, identity=None, name=label, isRunning=True, pid=pid)
         description = dict(world=world, pid=pid, app=main.get('app'), name=label,

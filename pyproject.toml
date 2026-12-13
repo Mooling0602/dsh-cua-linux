@@ -23,3 +23,6 @@ package-dir = { "" = "src/python" }
 [tool.setuptools.packages.find]
 where = ["src/python"]
 include = ["cua_linux*"]
+
+[tool.setuptools.package-data]
+cua_linux = ["labels.json"]

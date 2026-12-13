@@ -12,6 +12,8 @@ import re
 import shlex
 from pathlib import Path
 
+from .naming import message_locale
+
 ICON_NAME = re.compile(r"[A-Za-z0-9_+][A-Za-z0-9._+\-]{0,126}")
 MAX_DESKTOP_BYTES = 256 * 1024
 
@@ -79,7 +81,7 @@ def _read_desktop(path):
 
 
 def _localized(values, key):
-    locale = (os.environ.get('LC_ALL') or os.environ.get('LANG') or '').split('.')[0]
+    locale = message_locale()
     suffixes = [locale, locale.split('_')[0]] if locale else []
     for suffix in dict.fromkeys(suffixes):
         value = values.get(f'{key}[{suffix}]')

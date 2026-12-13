@@ -2,6 +2,7 @@
 
 import dbus
 
+from . import naming
 from .constants import DBUS, DBUS_PATH
 
 
@@ -27,7 +28,7 @@ class World:
 
     @property
     def display_name(self):
-        return '虚拟屏' if self.virtual else '真机'
+        return naming.world_label(self.virtual)
 
     def start(self):
         """Start the virtual screen on first use, not at helper startup."""

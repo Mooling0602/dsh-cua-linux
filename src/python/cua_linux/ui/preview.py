@@ -65,7 +65,7 @@ def content_for(width, height, pixel_scale=1):
 
 
 def screen_title(width, height):
-    return f'虚拟屏 {width}×{height}'
+    return f'{naming.world_label(virtual=True)} {width}×{height}'
 
 
 def output_info():
@@ -287,7 +287,7 @@ class Preview:
                                width=int(bounds['width']), height=int(bounds['height']))
             self.ratio = self.target['height'] / self.target['width']
             self.content = content_for(self.target['width'], self.target['height'], self.buffer_scale)
-            self.title = naming.world_name(name, '虚拟屏')
+            self.title = naming.world_name(name, naming.world_label(virtual=True))
         else:
             self.target = None
             self.ratio = self.height / self.width

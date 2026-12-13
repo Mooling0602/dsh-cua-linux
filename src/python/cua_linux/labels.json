@@ -1,0 +1,14 @@
+{
+  "en": {
+    "real": "Shared desktop",
+    "virtual": "Virtual screen",
+    "realVisual": "Shared desktop · Visual",
+    "virtualVisual": "Virtual screen · Visual"
+  },
+  "zh": {
+    "real": "真机",
+    "virtual": "虚拟屏",
+    "realVisual": "真机·视觉",
+    "virtualVisual": "虚拟屏·视觉"
+  }
+}

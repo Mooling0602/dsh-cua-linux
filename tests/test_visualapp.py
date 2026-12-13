@@ -24,6 +24,7 @@ ROWS = [dict(id='window-1', pid=42, app='wechat', title='微信', x=10, y=20,
 
 class VisualApplicationTests(TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, {'LC_ALL': 'zh_CN.UTF-8'}))
         self.desktop = Desktop(1)
         self.enterContext(patch('cua_linux.desktop.check_cancelled'))
         self.enterContext(patch.object(Desktop, 'annotate', return_value=None))
@@ -43,6 +44,18 @@ class VisualApplicationTests(TestCase):
         self.assertEqual(row['pid'], 42)
         self.assertEqual(self.desktop.apps[handle]['kind'], 'visual')
         self.assertEqual(self.desktop.apps[handle]['pid'], 42)
+
+    def test_localized_names_do_not_change_selection_ids(self):
+        entry = {'Name': 'WeChat', 'Name[zh]': '微信'}
+        self.enterContext(patch('cua_linux.apps.desktop_entry', return_value=entry))
+        original, = self.desktop.request('listApps', {})
+        self.assertEqual(original['name'], '微信（真机·视觉）')
+        with patch.dict(os.environ, {'LC_ALL': '', 'LC_MESSAGES': 'en_US.UTF-8', 'LANG': 'zh_CN.UTF-8'}):
+            translated, = self.desktop.request('listApps', {})
+            self.assertEqual(translated['name'], 'WeChat (Shared desktop · Visual)')
+            self.assertEqual(original['id'], translated['id'])
+            selected = self.desktop.request('getApp', {'selector': original['id']})
+            self.assertEqual(selected['name'], translated['name'])
 
     def test_visual_name_comes_from_desktop_entry(self):
         row = dict(ROWS[0], app='google-chrome',
