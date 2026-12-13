@@ -7,6 +7,8 @@ import re
 
 from PIL import Image, ImageDraw
 
+from .apps import application_icon, share_dirs
+
 
 def encode(image):
     output = BytesIO()
@@ -25,21 +27,72 @@ def generic_icon():
     return encode(image)
 
 
+def _safe_name(name):
+    return bool(name) and re.fullmatch(r'[A-Za-z0-9_+][A-Za-z0-9._+\-]{0,126}', name)
+
+
+def _icon_names(executable):
+    """Icon names to try, most specific first.
+
+    Desktop entries name the artwork independently of the executable (Chrome's
+    binary is ``chrome`` while its icon is ``google-chrome``). Fall back to
+    package artwork whose name contains the binary name only when the entry
+    itself did not name an icon.
+    """
+    raw = executable.name.removeprefix('.').removesuffix('-wrapped')
+    base = raw.removesuffix('-stable').removesuffix('-bin')
+    names = []
+
+    def add(name):
+        if _safe_name(name) and name not in names:
+            names.append(name)
+
+    add(application_icon(executable=str(executable)))
+    add(base)
+    add(raw)
+    aliases = {
+        'chrome': ('google-chrome', 'chromium', 'chromium-browser'),
+        'chromium': ('chromium-browser', 'chromium'),
+        'google-chrome': ('google-chrome',),
+        'google-chrome-stable': ('google-chrome',),
+    }
+    for name in (raw.casefold(), base.casefold()):
+        for alias in aliases.get(name, ()):
+            add(alias)
+    if base:
+        for share in share_dirs(str(executable)):
+            for size in (64, 48, 96, 128, 32, 256, 512, 24, 16):
+                directory = share / 'icons' / 'hicolor' / f'{size}x{size}' / 'apps'
+                try:
+                    files = sorted(directory.glob('*.png')) if directory.is_dir() else []
+                except OSError:
+                    files = []
+                for file in files:
+                    stem = file.stem
+                    low = stem.casefold()
+                    if base.casefold() in low or low in base.casefold():
+                        add(stem)
+    return names
+
+
 def candidates(executable):
     # Never use the self-reported AT-SPI name, a command line or an arbitrary
     # Icon= path. Prefer artwork from the executable's own immutable package.
-    name = executable.name.removeprefix('.').removesuffix('-wrapped')
-    if not re.fullmatch(r'[A-Za-z0-9_+][A-Za-z0-9._+\-]{0,126}', name):
-        return
-    shares = []
-    if executable.parts[:3] == ('/', 'nix', 'store') and len(executable.parts) >= 5:
-        shares.append(Path(*executable.parts[:4]) / 'share')
-    shares.extend(Path(d) for d in os.environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share').split(':')
-                  if d.startswith('/'))
-    for share in dict.fromkeys(shares):
+    names = _icon_names(executable)
+    shares = share_dirs(str(executable))
+    for name in names:
+        for share in shares:
+            for size in (64, 48, 96, 128, 32, 256, 512, 24, 16):
+                yield share / 'icons' / 'hicolor' / f'{size}x{size}' / 'apps' / f'{name}.png'
+            yield share / 'pixmaps' / f'{name}.png'
+    for share in shares:
         for size in (64, 48, 96, 128, 32, 256, 512, 24, 16):
-            yield share / 'icons' / 'hicolor' / f'{size}x{size}' / 'apps' / f'{name}.png'
-        yield share / 'pixmaps' / f'{name}.png'
+            directory = share / 'icons' / 'hicolor' / f'{size}x{size}' / 'apps'
+            if not directory.is_dir():
+                continue
+            for file in sorted(directory.glob('*.png')):
+                if file.stem in names:
+                    yield file
 
 
 def icon_for(path):

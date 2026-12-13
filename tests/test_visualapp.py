@@ -1,5 +1,8 @@
 """Offline: window-backed applications that expose no AT-SPI tree."""
 from io import BytesIO
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -40,6 +43,22 @@ class VisualApplicationTests(TestCase):
         self.assertEqual(row['pid'], 42)
         self.assertEqual(self.desktop.apps[handle]['kind'], 'visual')
         self.assertEqual(self.desktop.apps[handle]['pid'], 42)
+
+    def test_visual_name_comes_from_desktop_entry(self):
+        row = dict(ROWS[0], app='google-chrome',
+                   title='Mooling0602/dsh-cua-linux - Google Chrome')
+        self.enterContext(patch('cua_linux.desktop.toplevel.windows', return_value=[row]))
+        with TemporaryDirectory() as root:
+            share = Path(root)
+            (share / 'applications').mkdir(parents=True)
+            (share / 'applications' / 'google-chrome.desktop').write_text(
+                '[Desktop Entry]\nName=Google Chrome\nIcon=google-chrome\n'
+                'Exec=/usr/bin/google-chrome\n', encoding='utf-8')
+            with patch.dict(os.environ, {'XDG_DATA_DIRS': str(share)}):
+                handle, _ = self.app()
+                windows = self.desktop.request('listWindows', {'appHandle': handle})
+                self.assertEqual(windows[0]['appName'], 'Google Chrome (真机·视觉)')
+                self.assertEqual(windows[0]['title'], row['title'])
 
     def test_atspi_processes_are_not_duplicated(self):
         self.enterContext(patch.object(Desktop, 'discover', return_value=[

@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from cua_linux.apps import application_name
 from cua_linux.capture import portal, toplevel
 from cua_linux.constants import SPI
 from cua_linux.desktop import Desktop
@@ -35,6 +36,29 @@ class IconTests(TestCase):
             self.assertNotEqual(data, generic_icon())
             self.assertLessEqual(len(data), 65536)
             self.assertEqual(Image.open(BytesIO(base64.b64decode(data.split(',')[1]))).size, (64, 64))
+
+    def test_desktop_entry_supplies_application_name_and_icon(self):
+        with TemporaryDirectory() as root:
+            share = Path(root)
+            (share / 'applications').mkdir(parents=True)
+            (share / 'bin').mkdir()
+            exe = share / 'bin' / 'chrome'
+            exe.touch(mode=0o755)
+            (share / 'applications' / 'google-chrome.desktop').write_text(
+                '[Desktop Entry]\nName=Google Chrome\nIcon=google-chrome\n'
+                f'Exec={exe}\n', encoding='utf-8')
+            icon = share / 'icons/hicolor/64x64/apps/google-chrome.png'
+            icon.parent.mkdir(parents=True)
+            Image.new('RGB', (64, 64), 'blue').save(icon)
+            with patch.dict(os.environ, {'XDG_DATA_DIRS': str(share)}):
+                self.assertEqual(
+                    application_name('google-chrome', 'GitHub - Chrome', str(exe)),
+                    'Google Chrome')
+                self.assertNotEqual(icon_for(str(exe)), generic_icon())
+
+    def test_without_desktop_entry_keeps_window_title(self):
+        with patch.dict(os.environ, {'XDG_DATA_DIRS': '/nonexistent'}):
+            self.assertEqual(application_name('wechat', '微信', None), '微信')
 
 
 class SelectionTests(TestCase):

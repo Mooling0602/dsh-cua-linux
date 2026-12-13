@@ -10,6 +10,7 @@ import time
 import dbus
 
 from . import naming
+from .apps import application_name
 from .capture import portal, toplevel
 from .constants import ACTIONS, DBUS, DBUS_PATH, DISCOVERY, INPUT, REGISTRY, SPI, STATUS
 from .errors import BusLost, Refusal
@@ -201,11 +202,20 @@ class Desktop:
     def visual_entry(self, world, pid, rows):
         """One window-backed application row and the data its handle needs."""
         main = max(rows, key=lambda row: row['width'] * row['height'])
-        base = (main.get('title') or main.get('app') or str(pid)).strip()
+        title = (main.get('title') or '').strip()
+        app_id = (main.get('app') or '').strip()
+        try:
+            executable = os.readlink(f'/proc/{pid}/exe')
+        except OSError:
+            executable = ''
+        # The window title changes with the document; the desktop entry's Name
+        # is the application identity the user is being asked to authorize.
+        base = application_name(app_id, title, executable) or title or app_id or str(pid)
         label = naming.world_name(base, f'{world.display_name}·视觉')
         key = digest('linux-visual', world.label, pid, main.get('app'))
         row = dict(id=key, identity=None, name=label, isRunning=True, pid=pid)
-        description = dict(world=world, pid=pid, app=main.get('app'), name=label, key=key, base=base)
+        description = dict(world=world, pid=pid, app=main.get('app'), name=label,
+                           key=key, base=base, executable=executable)
         return row, description
 
     def visual_rows(self, atspi):
@@ -284,10 +294,12 @@ class Desktop:
             self.apps[handle] = dict(kind='visual', world=world, pid=description['pid'],
                                      app=description['app'], name=row['name'],
                                      base=description['base'], key=row['id'])
-            try:
-                exe = os.readlink(f"/proc/{description['pid']}/exe")
-            except OSError:
-                exe = ''
+            exe = description.get('executable') or ''
+            if not exe:
+                try:
+                    exe = os.readlink(f"/proc/{description['pid']}/exe")
+                except OSError:
+                    exe = ''
         else:
             self.apps[handle] = dict(kind='atspi', ref=match['ref'], key=row['id'],
                                      name=row['name'], world=world)
