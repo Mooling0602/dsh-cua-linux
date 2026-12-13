@@ -14,6 +14,8 @@ REGISTRY = (SPI + 'Registry', '/org/a11y/atspi/accessible/root')
 DBUS = 'org.freedesktop.DBus'
 DBUS_PATH = '/org/freedesktop/DBus'
 ACTIONS = {'listActions', 'performAction', 'invoke', 'click', 'setValue'}
+DISCOVERY = {'listApps', 'findApps', 'getApp'}
+STATUS = {'getCapabilities', 'permissionStatus'}
 
 
 class Refusal(Exception):
@@ -22,8 +24,29 @@ class Refusal(Exception):
         super().__init__(message)
 
 
+class BusLost(Exception):
+    """Transport failure, not an unreadable node in an otherwise live tree."""
+
+
 def digest(*parts):
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def action_names(names):
+    # Preserve DoAction indices and reserve even names occurring later in the
+    # list. A real action called 'action0' must not shadow an anonymous one.
+    reserved = set(names)
+    seen = set()
+    result = []
+    for index, name in enumerate(names):
+        if not name.strip() or name in seen:
+            name = f'action{index}'
+            while name in reserved:
+                name = '_' + name
+            reserved.add(name)
+        seen.add(name)
+        result.append(name)
+    return result
 
 
 def check_cancelled():
@@ -42,20 +65,38 @@ class Desktop:
 
     def connect(self):
         if self.bus is None:
-            address = dbus.SessionBus().call_blocking(
-                'org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress', '', [], timeout=self.timeout)
-            self.bus = dbus.bus.BusConnection(address)
-            self.bus.set_exit_on_disconnect(False)
-            self.bus_id = self.bus.call_blocking(DBUS, DBUS_PATH, DBUS, 'GetId', '', [], timeout=self.timeout)
+            session = dbus.SessionBus(private=True)
+            try:
+                address = session.call_blocking(
+                    'org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress', '', [], timeout=self.timeout)
+            finally:
+                session.close()
+            bus = dbus.bus.BusConnection(address)
+            bus.set_exit_on_disconnect(False)
+            try:
+                self.bus_id = bus.call_blocking(DBUS, DBUS_PATH, DBUS, 'GetId', '', [], timeout=self.timeout)
+            except (dbus.DBusException, OSError):
+                bus.close()
+                raise
+            self.bus = bus
         return self.bus
 
-    def call(self, ref, interface, method, signature='', *args):
+    def rpc(self, ref, interface, method, signature, args):
         check_cancelled()
-        return self.connect().call_blocking(*ref, SPI + interface, method, signature, args, timeout=self.timeout)
+        bus = self.connect()
+        try:
+            return bus.call_blocking(*ref, interface, method, signature, args, timeout=self.timeout)
+        except (dbus.DBusException, OSError) as error:
+            if (not bus.get_is_connected() or isinstance(error, ConnectionError) or
+                    isinstance(error, dbus.DBusException) and error.get_dbus_name() == DBUS + '.Error.Disconnected'):
+                raise BusLost from error
+            raise
+
+    def call(self, ref, interface, method, signature='', *args):
+        return self.rpc(ref, SPI + interface, method, signature, args)
 
     def name(self, ref):
-        return str(self.bus.call_blocking(*ref, DBUS + '.Properties', 'Get', 'ss',
-                                          [SPI + 'Accessible', 'Name'], timeout=self.timeout))
+        return str(self.rpc(ref, DBUS + '.Properties', 'Get', 'ss', [SPI + 'Accessible', 'Name']))
 
     def children(self, ref):
         # Never follow an embedded subtree into a different application's bus connection.
@@ -63,8 +104,7 @@ class Desktop:
 
     def identity(self, ref):
         peer, path = ref
-        pid = int(self.bus.call_blocking(DBUS, DBUS_PATH, DBUS, 'GetConnectionUnixProcessID',
-                                         's', [peer], timeout=self.timeout))
+        pid = int(self.rpc((DBUS, DBUS_PATH), DBUS, 'GetConnectionUnixProcessID', 's', [peer]))
         exe = os.readlink(f'/proc/{pid}/exe')
         # Bind consent to the unique connection, not the advertised name or a
         # shared interpreter. A bus restart or another process requires consent.
@@ -124,7 +164,18 @@ class Desktop:
         interfaces = self.call(ref, 'Accessible', 'GetInterfaces')
         if SPI + 'Action' not in interfaces:
             return []
-        return [str(item[0]) for item in self.call(ref, 'Action', 'GetActions')]
+        names = [str(item[0]) for item in self.call(ref, 'Action', 'GetActions')]
+        # Chrome's bulk reply can contain only empty localized strings, while
+        # GetName exposes the canonical 'press' and 'showContextMenu' actions.
+        for index, name in enumerate(names):
+            if not name.strip():
+                try:
+                    names[index] = str(self.call(ref, 'Action', 'GetName', 'i', index))
+                except dbus.DBusException as error:
+                    if error.get_dbus_name() not in (DBUS + '.Error.UnknownMethod', DBUS + '.Error.NotSupported'):
+                        raise
+                    break
+        return names
 
     def observe(self, params, root, windows):
         handle, wid = params['appHandle'], params.get('windowId')
@@ -155,7 +206,7 @@ class Desktop:
                     if text and text != name:
                         lines[-1] += ' text=' + json.dumps(text, ensure_ascii=False)
                 if params.get('details'):
-                    lines[-1] += ' actions=' + json.dumps(self.actions(ref), ensure_ascii=False)
+                    lines[-1] += ' actions=' + json.dumps(action_names(self.actions(ref)), ensure_ascii=False)
                 if role == 'menu' and not params.get('includeMenus'):
                     return
                 for child in self.children(ref):
@@ -192,7 +243,8 @@ class Desktop:
             if not isinstance(params['value'], str) or SPI + 'EditableText' not in self.call(ref, 'Accessible', 'GetInterfaces'):
                 raise Refusal('NOT_EDITABLE', 'setValue requires editable text and a string')
             return dict(dispatched=bool(self.call(ref, 'EditableText', 'SetTextContents', 's', params['value'])))
-        actions = self.actions(ref)
+        raw = self.actions(ref)
+        actions = action_names(raw)
         if method == 'listActions':
             return actions
         if method == 'performAction':
@@ -203,25 +255,49 @@ class Desktop:
             # Do not use the first arbitrary GTK action (e.g. window.close or clipboard.cut).
             index = next((i for i, action in enumerate(actions)
                           if action.casefold() in ('click', 'press', 'activate', 'toggle', 'open')), None)
+            if index is None and role in ('button', 'push button') and len(raw) == 1 and not raw[0].strip():
+                index = 0
             if index is None:
                 return dict(dispatched=False)
         return dict(dispatched=bool(self.call(ref, 'Action', 'DoAction', 'i', index)))
 
     def request(self, method, params):
-        if method in ('getCapabilities', 'permissionStatus'):
+        # Only retry operations independent of old peers. Even reads with an
+        # app handle need fresh consent; never replay possibly dispatched input.
+        for attempt in range(2):
+            try:
+                return self.operation(method, params)
+            except BusLost:
+                self.apps.clear()
+                self.snapshots.clear()
+                bus, self.bus = self.bus, None
+                bus.close()
+                if method not in STATUS | DISCOVERY:
+                    raise Refusal('APP_ACCESS_REVOKED', 'AT-SPI disconnected; select the app and inspect fresh state')
+                if not attempt:
+                    continue
+                if method in STATUS:
+                    return self.status(method, False)
+                raise Refusal('ACCESSIBILITY_ERROR', 'AT-SPI disconnected again')
+
+    @staticmethod
+    def status(method, available):
+        status = dict(accessibility=available, screenRecording=False)
+        if method == 'permissionStatus':
+            return dict(platform='linux', helper=dict(name='AT-SPI'), **status)
+        return dict(permissions=status, sessionLocked=None)
+
+    def operation(self, method, params):
+        if method in STATUS:
             try:
                 self.call(REGISTRY, 'Accessible', 'GetChildren')
-                available = True
             except (OSError, dbus.DBusException):
-                available = False
-            status = dict(accessibility=available, screenRecording=False)
-            if method == 'permissionStatus':
-                return dict(platform='linux', helper=dict(name='AT-SPI'), **status)
-            return dict(permissions=status, sessionLocked=None)
+                return self.status(method, False)
+            return self.status(method, True)
+        if method in DISCOVERY:
+            return self.discovery(method, params)
         if method == 'applicationIcons':
             return {}
-        if method in ('listApps', 'findApps', 'getApp'):
-            return self.discovery(method, params)
         if method == 'getActionSchema':
             return dict(type='object', properties=dict(argument={'not': {}}), required=[], additionalProperties=False)
         if (method not in ACTIONS | {'getState', 'listWindows'} or params.get('useSystemInput') or

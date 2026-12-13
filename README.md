@@ -16,7 +16,10 @@ GTK/Qt applications already expose on Wayland and X11. `helper.py` opens a
 private D-Bus connection per Agent and speaks the native JSONL protocol that
 DSH's `NativeClient` expects. Every application handle is bound to the
 accessibility bus instance, the application's unique bus name, its object path
-and its PID, so a restarted application asks for consent again.
+and its PID, so a restarted application asks for consent again. A lost AT-SPI
+connection invalidates all handles and snapshots. Discovery and status checks
+retry once on a fresh bus. Select the app again before reading or acting on it;
+the helper never replays an input request after losing its connection.
 
 Supported: `getCapabilities`, `permissionStatus`, `listApps`, `findApps`,
 `getApp`, `listWindows`, `getState`, `listActions`, `getActionSchema`,
@@ -31,8 +34,12 @@ diff, and reports global window bounds as `0` when the toolkit does not expose
 them on Wayland. Element handles are rejected as `STALE_SNAPSHOT` after any
 new read, when their parent chain changed, or when the role or name changed.
 `performAction` accepts only an exact advertised action name without an
-argument; `invoke` only uses actions named click, press, activate, toggle or
-open, never an unrelated first action such as `window.close`.
+argument. When a bulk action name is blank (e.g. Chrome), the helper asks
+`GetName` for the canonical name at that index. Remaining blank or duplicate
+names get unique labels such as `action0`; use exactly what `listActions`
+returns. `invoke` uses click, press, activate, toggle or open, or the sole
+unnamed action on a button. It does not guess between multiple unnamed actions
+or default to an unrelated first action such as `window.close`.
 
 This backend never falls back to desktop-wide input. Applications without
 AT-SPI (electron apps started with accessibility disabled, most terminals,
@@ -74,6 +81,9 @@ runs the fixed entry point, the translator checks and a helper exchange that
 must report AT-SPI as unavailable with no session bus.
 
 ## Testing
+
+Run `python3 -B -m unittest test_helper` with `dbus-python` installed to check
+reconnection, handle invalidation, non-replay and action selection offline.
 
 `integration.mjs` is opt-in and only drives a disposable window:
 
