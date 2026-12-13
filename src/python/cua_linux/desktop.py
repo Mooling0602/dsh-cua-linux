@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import time
 
 import dbus
@@ -301,9 +302,15 @@ class Desktop:
                     for row, description in visual
                     if selector in (row['id'], str(row['pid']), row['name'])]
         if not matches and self.worlds.get('virtual') is not None:
-            launched = self.launch_in_session(selector)
-            if launched is not None:
-                matches = [launched]
+            entry = self.pending_entry(selector)
+            if entry is not None:
+                world = self.worlds['virtual']
+                name = naming.world_name(entry['name'], world.display_name)
+                executable = shutil.which(entry['argv'][0]) or entry['argv'][0]
+                handle = secrets.token_hex(16)
+                self.apps[handle] = dict(kind='pending', entry=entry, world=world,
+                                         key=entry['id'], name=name)
+                return self.app_result(handle, name, entry['id'], executable, running=False)
         if len(matches) != 1:
             raise Refusal('APP_NOT_FOUND' if not matches else 'AMBIGUOUS_APP', 'Select one running app by id')
         match = matches[0]
@@ -332,42 +339,60 @@ class Desktop:
             row = dict(row, name=application_name(executable=exe, title=row['name']))
             self.apps[handle] = dict(kind='atspi', ref=match['ref'], key=row['id'],
                                      name=row['name'], world=world)
-        result = dict(appHandle=handle, name=row['name'], running=True,
-                      authorization=dict(id=row['id'], name=row['name'], executablePath=exe, persistable=False))
-        if icon := icon_for(exe):
+        return self.app_result(handle, row['name'], row['id'], exe)
+
+    def app_result(self, handle, name, authorization_id, executable, running=True):
+        result = dict(appHandle=handle, name=name, running=running,
+                      authorization=dict(id=authorization_id, name=name,
+                                         executablePath=executable, persistable=False))
+        if icon := icon_for(executable):
             result['applicationIcon'] = icon
         return result
 
-    def launch_in_session(self, selector):
-        """Start one installed desktop entry inside the virtual screen."""
+    def pending_entry(self, selector):
+        """Resolve one installed desktop entry without starting it."""
         world = self.worlds.get('virtual')
         if world is None:
             return None
         entries = [entry for entry in virtualscreen.desktop_entries().values()
                    if selector in (entry['id'], entry['name'], entry['id'] + '.desktop',
                                    naming.world_name(entry['name'], world.display_name))]
-        if len(entries) != 1:
-            return None
+        return entries[0] if len(entries) == 1 else None
+
+    def launch_pending(self, handle):
+        """Start an approved handle the native getApp deliberately left stopped."""
+        entry = self.apps[handle]
+        world, item = entry['world'], entry['entry']
         known = {row['id'] for row, _, _, _ in self.discover_world(world)}
         known_pids = {row['pid'] for row, _, _, _ in self.discover_world(world)}
         known_pids |= {row['pid'] for row in self.visual_windows(world)}
         try:
-            world.start().launch_entry(entries[0])
+            child = world.start().launch_entry(item)
         except OSError as error:
-            raise Refusal('APP_NOT_FOUND', f"{entries[0]['name']} cannot start its executable") from error
+            del self.apps[handle]
+            raise Refusal('APP_NOT_FOUND', f"{item['name']} cannot start its executable") from error
         self.offer_preview()
         deadline = time.monotonic() + min(self.timeout, 25)
         while time.monotonic() < deadline:
             for row, ref, exe, found in self.discover_world(world):
                 if row['id'] not in known:
-                    return dict(row=row, ref=ref, exe=exe, world=found)
+                    row = dict(row, name=application_name(executable=exe, title=row['name']))
+                    self.apps[handle] = dict(kind='atspi', ref=ref, key=row['id'],
+                                             name=row['name'], world=found)
+                    return self.app_result(handle, row['name'], row['id'], exe)
             windows = self.visual_windows(world)
             for pid in sorted({row['pid'] for row in windows if row['pid'] not in known_pids}):
                 rows = [row for row in windows if row['pid'] == pid]
                 row, description = self.visual_entry(world, pid, rows)
-                return dict(row=row, visual=description, world=world)
+                self.apps[handle] = dict(kind='visual', world=world, pid=description['pid'],
+                                         app=description['app'], name=row['name'],
+                                         base=description['base'], key=row['id'])
+                exe = description.get('executable') or ''
+                return self.app_result(handle, row['name'], row['id'], exe)
             time.sleep(0.2)
-        return None
+        child.terminate()
+        del self.apps[handle]
+        raise Refusal('APP_NOT_FOUND', f"{item['name']} did not start")
 
     def windows(self, root, name):
         result = {}
@@ -847,6 +872,13 @@ class Desktop:
             return {path: icon for path in dict.fromkeys(params['paths']) if (icon := icon_for(path))}
         if method == 'getActionSchema':
             return dict(type='object', properties=dict(argument={'not': {}}), required=[], additionalProperties=False)
+        if method == 'launchApp':
+            entry = self.apps.get(params.get('appHandle'))
+            if not isinstance(entry, dict):
+                raise Refusal('APP_ACCESS_REQUIRED', 'Select the application first')
+            if entry.get('kind') != 'pending':
+                raise Refusal('UNSUPPORTED_OPERATION', 'The application is already running')
+            return self.launch_pending(params['appHandle'])
         if method not in ACTIONS | {'getState', 'listWindows', 'screenshot'} | INPUT:
             raise Refusal('UNSUPPORTED_OPERATION', 'Only advertised Linux operations are available')
         handle = params.get('appHandle')

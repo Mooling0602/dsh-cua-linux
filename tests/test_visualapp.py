@@ -165,3 +165,64 @@ class VisualApplicationTests(TestCase):
                 seat.move_fraction.assert_called_once_with((10 + 100) / 1280, (20 + 50) / 720)
                 seat.button.assert_any_call('left', True)
                 seat.button.assert_any_call('left', False)
+
+
+class PendingLaunchTests(TestCase):
+    """getApp must not start a stopped virtual-screen app before consent."""
+
+    ENTRY = dict(id='firefox', name='Firefox', argv=['/usr/bin/firefox'], path='/x/firefox.desktop')
+
+    def setUp(self):
+        self.desktop = Desktop(1)
+        self.desktop.annotations.disabled = True
+        self.enterContext(patch('cua_linux.desktop.check_cancelled'))
+        self.enterContext(patch.object(Desktop, 'annotate', return_value=None))
+        self.enterContext(patch.object(Desktop, 'discover', return_value=[]))
+        self.enterContext(patch('cua_linux.desktop.toplevel.windows', return_value=[]))
+        self.enterContext(patch('cua_linux.desktop.virtualscreen.desktop_entries',
+                                return_value={'firefox': self.ENTRY}))
+        self.session = Mock()
+        factory = Mock()
+        factory.return_value.start.return_value = self.session
+        self.enterContext(patch('cua_linux.desktop.virtualscreen.Session', factory))
+        self.enterContext(patch.object(Desktop, 'offer_preview'))
+        self.desktop.enable_virtual('1024x768')
+        self.addCleanup(self.desktop.close)
+
+    def select(self):
+        reply = self.desktop.request('getApp', {'selector': 'firefox'})
+        self.assertFalse(reply['running'])
+        self.assertTrue(reply['appHandle'])
+        self.session.launch_entry.assert_not_called()
+        return reply['appHandle']
+
+    def test_get_app_does_not_start_a_stopped_application(self):
+        handle = self.select()
+        self.assertEqual(self.desktop.apps[handle]['kind'], 'pending')
+        self.session.launch_entry.assert_not_called()
+
+    def test_launch_after_consent_reuses_the_handle(self):
+        handle = self.select()
+        row = dict(id='virtual-firefox', identity=None, name='Firefox', isRunning=True, pid=77)
+
+        def discover_world(world):
+            if not self.session.launch_entry.called:
+                return []
+            return [(row, ('peer', '/firefox'), '/usr/bin/firefox', world)]
+
+        with patch.object(Desktop, 'discover_world', side_effect=discover_world):
+            reply = self.desktop.request('launchApp', {'appHandle': handle})
+        self.assertTrue(reply['running'])
+        self.assertEqual(reply['appHandle'], handle)
+        self.session.launch_entry.assert_called_once_with(self.ENTRY)
+        self.assertEqual(self.desktop.apps[handle]['kind'], 'atspi')
+
+    def test_denied_selection_leaves_nothing_running(self):
+        self.select()
+        self.session.launch_entry.assert_not_called()
+        self.assertEqual({entry['kind'] for entry in self.desktop.apps.values()}, {'pending'})
+
+    def test_launch_without_a_pending_handle_is_refused(self):
+        with self.assertRaises(Refusal) as caught:
+            self.desktop.request('launchApp', {'appHandle': 'missing'})
+        self.assertEqual(caught.exception.code, 'APP_ACCESS_REQUIRED')
