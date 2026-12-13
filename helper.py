@@ -388,15 +388,17 @@ class Desktop:
                 if query.casefold() in row['name'].casefold():
                     # Naming the world is the only honest way for the agent to
                     # know whether a click can reach the user's own screen.
-                    matches.append(dict(row, name=naming.world_name(row['name'], world.display_name)))
+                    label = naming.world_name(row['name'], world.display_name)
+                    matches.append(dict(row, name=label, displayName=label))
             virtual = self.worlds.get('virtual')
             if virtual is not None:
                 running = {row['name'].casefold() for row, _, _, _ in self.discover()}
                 for entry in virtualscreen.desktop_entries().values():
                     if (query.casefold() in entry['name'].casefold()
                             and entry['name'].casefold() not in running):
+                        label = naming.world_name(entry['name'], virtual.display_name)
                         matches.append(dict(id=entry['id'], identity=None,
-                                            name=naming.world_name(entry['name'], virtual.display_name),
+                                            name=label, displayName=label,
                                             isRunning=False))
             if query and len(matches) > params['maxAppMatches']:
                 raise Refusal('TOO_MANY_MATCHES', 'Use a more specific application query')
