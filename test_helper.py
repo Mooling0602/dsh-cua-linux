@@ -16,7 +16,7 @@ class TransportTests(unittest.TestCase):
         self.desktop = Desktop(1)
         self.old = self.desktop.bus = Mock()
         self.old.call_blocking.side_effect = error('Disconnected')
-        self.desktop.apps['old'] = (REGISTRY, 'id', 'app')
+        self.desktop.apps['old'] = (REGISTRY, 'id', 'app', self.desktop.worlds['real'])
         self.desktop.snapshots['old'] = ('snapshot', None, {})
         self.enterContext(patch('helper.check_cancelled'))
         self.session = self.enterContext(patch('dbus.SessionBus')).return_value

@@ -1,11 +1,12 @@
 {
   "name": "@mooling0602/dsh-cua-linux",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Native AT-SPI backend for DeepSeek Harness Computer Use on Linux",
   "repository": "github:Mooling0602/dsh-cua-linux",
   "type": "module",
   "os": ["linux"],
+  "dshLinux": { "windowCapture": true },
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

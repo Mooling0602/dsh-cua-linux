@@ -37,9 +37,10 @@ try {
     replies.push(reply)
   }
 } finally { check.stdin.end() }
-const [status, caps, invalid, ...unsupported] = replies
+const [status, caps, invalid, screenshot, point, key] = replies
 assert.deepEqual(status.result, { platform: 'linux', helper: { name: 'AT-SPI' }, accessibility: false, screenRecording: false })
 assert.equal(caps.result.permissions.accessibility, false)
 assert.equal(invalid.error.code, 'APP_ACCESS_REQUIRED')
-assert.equal(unsupported.length, 3)
-for (const reply of unsupported) assert.equal(reply.error.code, 'UNSUPPORTED_OPERATION')
+assert.equal(screenshot.error.code, 'APP_ACCESS_REQUIRED')
+assert.equal(point.error.code, 'APP_ACCESS_REQUIRED')
+assert.equal(key.error.code, 'UNSUPPORTED_OPERATION')

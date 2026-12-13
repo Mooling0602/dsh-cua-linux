@@ -36,6 +36,7 @@ async function exercise(ctx) {
   const { CapabilitiesResult, NativeAppsResult, ActionResult } = await load('dsh-cua/protocol')
   await testkit.mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await testkit.mountAgentLoopTestHarness(ctx)
+  await ctx.plugin((await load('dsh-attachment-local')).default, { dshHome: home })
   for (const name of ['dsh-computer-use', 'dsh-subprocess-local', 'dsh-user-questions']) {
     await ctx.plugin((await load(name)).default)
   }
@@ -59,11 +60,14 @@ async function exercise(ctx) {
   console.log('cua_run_code: Linux application discovery passed')
   await program.dispose()
   await standard.dispose()
-  const mounted = await ctx.plugin(plugin, { agentPreset: false, blockSystemInput: true })
+  const mounted = await ctx.plugin(plugin, { agentPreset: false, blockSystemInput: true,
+    screenshotTarget: { longEdge: 1024, maxBytes: 1024 * 1024 } })
   assert.equal(ctx.computerUse.providerName, 'dsh-cua')
   assert(ctx.get('cuaAccess'), 'Missing native application consent service')
-  assert.deepEqual(await ctx.cuaAccess.systemStatus(), {
-    platform: 'linux', accessibility: true, screenRecording: false, helper: { name: 'AT-SPI' },
+  const status = await ctx.cuaAccess.systemStatus()
+  assert.equal(typeof status.screenRecording, 'boolean')
+  assert.deepEqual(status, {
+    platform: 'linux', accessibility: true, screenRecording: status.screenRecording, helper: { name: 'AT-SPI' },
   })
 
   const choices = ['Deny', 'Allow for this session']
@@ -72,6 +76,9 @@ async function exercise(ctx) {
     assert.equal(questions.length, 1)
     const [{ id, options }] = questions
     assert.equal(id, 'cua-app-access')
+    const icon = questions[0].intent.subject.icon
+    assert.match(icon, /^data:image\/png;base64,iVBOR/)
+    assert(icon.length <= 65536)
     const choice = choices[prompts++]
     assert(options.some(option => option.label === choice), 'Unexpected approval prompt')
     console.log(`cua-app-access: ${choice}`)
@@ -99,7 +106,8 @@ async function exercise(ctx) {
   const caps = CapabilitiesResult.parse(await call(first.agent, 'getCapabilities'))
   assert.equal(caps.platform, 'linux')
   assert.equal(caps.systemInput, false)
-  assert(!caps.methods.includes('screenshot'))
+  assert(caps.methods.includes('screenshot'))
+  assert.equal(caps.permissions.screenRecording, status.screenRecording)
   const apps = NativeAppsResult.parse(await call(first.agent, 'listApps'))
   assert(apps.some(app => app.pid === Number(selector)), `Fixture PID ${selector} not in listApps`)
   await call(first.agent, 'getApp', { selector }, /APP_ACCESS_DENIED/)
@@ -114,7 +122,17 @@ async function exercise(ctx) {
   assert.equal(windows.length, 1, 'Expected exactly one fixture window')
   const target = { appHandle, windowId: windows[0].windowId }
   await call(agent, 'getState', { ...target, windowId: 'not-this-window' }, /WINDOW_NOT_FOUND/)
+  await call(agent, 'screenshot', { ...target, windowId: 'not-this-window' }, /WINDOW_NOT_FOUND/)
   const before = await call(agent, 'getState', target)
+  if (process.env.CUA_TEST_VERIFIED_WINDOW === '1') {
+    assert(status.screenRecording, 'Missing verified capture backend')
+    console.log('Window bounds:', windows[0].bounds)
+    const image = await call(agent, 'screenshot', target)
+    assert.equal(image.windowId, target.windowId)
+    assert.equal(image.coordinateSpace, 'screenshot-pixels')
+    assert(image.pixelWidth > 0 && image.pixelHeight > 0)
+    console.log(`Approved window: ${image.pixelWidth}x${image.pixelHeight}`)
+  }
   const entry = before.tree.match(/^\s*\[(e\d+)\]\s+text box\b/m)
   assert(entry, 'No text box in the fixture tree')
   const value = 'ViaDSH123'
@@ -129,9 +147,17 @@ async function exercise(ctx) {
   assert(ok, 'No OK button in the refreshed fixture tree')
   const actions = await call(agent, 'listActions', { ...target, snapshotId: after.snapshotId, elementId: ok[1] })
   assert(actions.some(name => name.toLowerCase() === 'click'))
-  const click = await call(agent, 'invoke', {
-    ...target, snapshotId: after.snapshotId, elementId: ok[1],
-  })
+  let click
+  if (process.env.CUA_TEST_OK_PIXEL) {
+    assert.equal(process.env.CUA_TEST_VERIFIED_WINDOW, '1')
+    const [x, y] = process.env.CUA_TEST_OK_PIXEL.split(',').map(Number)
+    await call(agent, 'screenshot', target)
+    click = await call(agent, 'click', { ...target, x, y })
+  } else {
+    click = await call(agent, 'invoke', {
+      ...target, snapshotId: after.snapshotId, elementId: ok[1],
+    })
+  }
   assert(ActionResult.parse(click).dispatched, 'OK was not dispatched')
   assert.equal(prompts, 2)
   await second.dispose()
