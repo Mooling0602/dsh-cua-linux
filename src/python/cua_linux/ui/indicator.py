@@ -17,7 +17,7 @@ import time
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from overlay import LayerClient
+from .overlay import LayerClient
 
 COBALT = (37, 99, 235)
 BORDER_IDLE = 60.0

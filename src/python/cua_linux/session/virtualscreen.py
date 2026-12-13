@@ -120,6 +120,8 @@ def swaymsg_binary():
 def atspi_services():
     override = os.environ.get('DSH_CUA_ATSPI_SERVICES')
     candidates = [override] if override else []
+    candidates += ['/usr/share/dbus-1/accessibility-services',
+                   '/usr/local/share/dbus-1/accessibility-services']
     candidates += sorted(glob.glob('/nix/store/*-at-spi2-core-*/share/dbus-1/accessibility-services'))
     for candidate in candidates:
         if candidate and os.path.isdir(candidate):
@@ -288,8 +290,8 @@ class Session:
         saved = {key: os.environ.get(key) for key in ('WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR')}
         os.environ.update(WAYLAND_DISPLAY=self.display, XDG_RUNTIME_DIR=self.runtime)
         try:
-            import input_wlr
-            self.seat = input_wlr.VirtualInput()
+            from ..input import wlr
+            self.seat = wlr.VirtualInput()
             self.seat.hold_seat()
         except Exception:
             # A screen without input devices stays usable for accessible apps.

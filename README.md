@@ -19,9 +19,9 @@ reports `previewAvailable` and `animationsAvailable` as false, and no border,
 virtual pointer or floating preview appears.
 
 Operations go to applications through **AT-SPI**, the accessibility bus that
-GTK/Qt applications already expose on Wayland and X11. `helper.py` opens a
-private D-Bus connection per Agent and speaks the native JSONL protocol that
-DSH's `NativeClient` expects. Every application handle is bound to the
+GTK/Qt applications already expose on Wayland and X11. The `cua_linux` package
+opens a private D-Bus connection per Agent and speaks the native JSONL
+protocol that DSH's `NativeClient` expects. Every application handle is bound to the
 accessibility bus instance, the application's unique bus name, its object path
 and its PID, so a restarted application asks for consent again. A lost AT-SPI
 connection invalidates all handles and snapshots. Discovery and status checks
@@ -112,11 +112,11 @@ Both worlds explain themselves on the user's screen:
   agent clicks or hovers. Both are layer-shell surfaces on the overlay layer
   with an empty input region: they never take focus, never swallow a click and
   never appear in the window list. The frame fades 60 s after the last action
-  and the pointer after 30 s. `indicator.py` is a separate process against the
-  user's compositor; `annotate.py` pushes window identity and pointer points
-  over a Unix socket and disables itself when the compositor has no
-  `zwlr_layer_shell_v1`.
-- **Preview (virtual screen)**: `preview.py` is a floating window on the
+  and the pointer after 30 s. `cua_linux.ui.indicator` is a separate process
+  against the user's compositor; `cua_linux.ui.annotate` pushes window identity
+  and pointer points over a Unix socket and disables itself when the compositor
+  has no `zwlr_layer_shell_v1`.
+- **Preview (virtual screen)**: `cua_linux.ui.preview` is a floating window on the
   user's screen that mirrors the virtual one, so work done behind the scenes
   can be watched without switching desktop. It shows the whole virtual screen
   until the agent works in one window, then it switches to that window alone,
@@ -251,6 +251,30 @@ This backend never falls back to desktop-wide input. Applications without
 AT-SPI (electron apps started with accessibility disabled, most terminals,
 games, canvas-only UIs) are simply out of reach.
 
+## Source layout
+
+The repository separates the Host plugin from the native helper:
+
+```text
+src/index.js                         DSH plugin entry (installCua registration)
+src/python/cua_linux/
+  cli.py, desktop.py, world.py       JSONL loop, AT-SPI/visual provider, worlds
+  constants.py, errors.py, util.py   protocol constants and small helpers
+  input/                             uinput, wlroots virtual input, seat channels
+  capture/                           portal and compositor single-window capture
+  session/                           headless virtual screen
+  ui/                                indicator, preview and layer-shell overlay
+  protocols/                         generated pywayland protocol bindings
+skills/                              the dsh-cua-linux-doc skill
+tests/                               Python unit tests and opt-in JS tests
+helper.nix, default.nix              Nix wrapper and Host package assembly
+pyproject.toml                       standard Python package metadata
+```
+
+Run the helper directly with `PYTHONPATH=src/python python3 -m cua_linux`;
+the Nix wrapper does the same from an isolated interpreter with the runtime
+dependencies on `PATH`.
+
 ## Packaging
 
 Target: x86_64 Linux, DSH 0.3.0-rc.1. The flake's default package is the
@@ -286,13 +310,26 @@ Make that link, and the bundle's, point at the same directory: `CuaAccess`
 must be a single module instance, and a Desktop build that patches the
 permission union has to patch the copy both sides resolve to.
 
+`pyproject.toml` also installs the helper as a normal Python package with a
+`dsh-cua-atspi` console script. A non-Nix launcher still has to provide the
+runtime variables that `helper.nix` sets (`PATH`, `GI_TYPELIB_PATH`,
+`GST_PLUGIN_SYSTEM_PATH_1_0`, `XKB_CONFIG_ROOT` and optionally
+`DSH_CUA_ATSPI_DATA`/`DSH_CUA_ATSPI_SERVICES`).
+
 The install check needs no display, accessibility bus or permission prompt. It
 runs the fixed entry point, the translator checks and a helper exchange that
 must report AT-SPI as unavailable with no session bus.
 
+The packaging patch around the Desktop application is still required. An
+unmodified official Desktop bundle does not enable Computer Use on Linux, does
+not accept a `platform: "linux"` permission result, and does not provide the
+helper executable or its system libraries. See
+[docs/compatibility.md](docs/compatibility.md) for the exact failure points and
+what an upstream or standalone distribution would need to change.
+
 ## Testing
 
-Run `python3 -B -m unittest test_helper test_visual test_input test_virtualscreen test_annotation`
+Run `PYTHONPATH=src/python python3 -B -m unittest discover -s tests -p 'test_*.py'`
 with the Python dependencies above to check the transport, icon resolution,
 window matching, scaling, frame invalidation, action selection, the key table,
 output layout maths, uinput coordinate scaling, the opt-in gate, desktop-entry
@@ -304,10 +341,10 @@ both. No real portal prompts or compositor are
 needed. The virtual-input modules import `pywayland` lazily, so the remaining
 tests run without it.
 
-`integration.mjs` is opt-in and only drives a disposable window:
+`tests/integration.mjs` is opt-in and only drives a disposable window:
 
 ```sh
-node --expose-internals integration.mjs /absolute/plugin/directory PID
+node --expose-internals tests/integration.mjs /absolute/plugin/directory PID
 ```
 
 Run it inside a throwaway desktop session with a `zenity --entry` fixture of

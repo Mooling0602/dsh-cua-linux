@@ -1,9 +1,9 @@
 """Best-effort visible indication of what the agent does on the user's screen.
 
 The helper cannot paint from its own process without risking its request loop,
-so a small daemon (indicator.py) owns the layer-shell surfaces and this object
-only pushes events at it. Every failure is silent: indication is a courtesy,
-never a reason an operation fails.
+so a small daemon (cua_linux.ui.indicator) owns the layer-shell surfaces and
+this object only pushes events at it. Every failure is silent: indication is a
+courtesy, never a reason an operation fails.
 """
 from __future__ import annotations
 
@@ -16,23 +16,22 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).parent
+ROOT = HERE.parents[1]
 
 
-def spawn(name, *args):
+def spawn(module, *args):
     """Start one of our daemons from the installed module directory.
 
-    The package installs these files as symlinks into the store, and Python
-    resolves a symlinked script before choosing sys.path[0], so a plain
-    `python3 indicator.py` would not find its sibling modules. Run it through
-    runpy with the directory put on the path explicitly instead.
+    The package lives below src/python, so run the module through runpy with
+    that directory put on sys.path explicitly instead of relying on the
+    working directory or on a symlinked script's resolved location.
     """
-    script = str(HERE / name)
-    code = ('import runpy, sys; sys.path.insert(0, {directory!r}); '
-            'sys.argv = [{script!r}] + {args!r}; '
-            'runpy.run_path({script!r}, run_name="__main__")').format(
-                directory=str(HERE), script=script, args=list(args))
+    code = ('import runpy, sys; sys.path.insert(0, {root!r}); '
+            'sys.argv = [{module!r}] + {args!r}; '
+            'runpy.run_module({module!r}, run_name="__main__")').format(
+                root=str(ROOT), module=module, args=list(args))
     log = os.environ.get('DSH_CUA_DAEMON_LOG')
-    return subprocess.Popen([sys.executable, '-c', code], cwd=str(HERE), env=dict(os.environ),
+    return subprocess.Popen([sys.executable, '-c', code], cwd=str(ROOT), env=dict(os.environ),
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=open(log, 'ab') if log else subprocess.DEVNULL,
                             start_new_session=True)
@@ -57,7 +56,7 @@ class Annotations:
             os.unlink(self.path)
         except OSError:
             pass
-        self.process = spawn('indicator.py', self.path)
+        self.process = spawn('cua_linux.ui.indicator', self.path)
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
@@ -148,7 +147,7 @@ class Preview:
         self.close()
         self.path = os.path.join(runtime or '/tmp', f'dsh-cua-preview-{os.getpid()}.sock')
         try:
-            self.process = spawn('preview.py', display, runtime, str(width), str(height), self.path)
+            self.process = spawn('cua_linux.ui.preview', display, runtime, str(width), str(height), self.path)
             self.display = display
         except OSError:
             self.process = None

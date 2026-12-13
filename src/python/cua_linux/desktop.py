@@ -1,243 +1,26 @@
-"""Agent-local DSH native JSONL helper.
+"""AT-SPI desktop and window-level visual application provider."""
 
-Capabilities never appear because a tool exists: system input is only
-reported when the session explicitly enabled it and the compositor offers
-the virtual input protocols.
-"""
 import base64
-import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
-import select
-import sys
 import time
 
 import dbus
 
-import annotate
-from icons import icon_for
-import input_uinput
-import input_wlr
-import naming
-import portal
-import virtualscreen
-import toplevel
-from portal import Refusal
-
-SPI = 'org.a11y.atspi.'
-REGISTRY = (SPI + 'Registry', '/org/a11y/atspi/accessible/root')
-DBUS = 'org.freedesktop.DBus'
-DBUS_PATH = '/org/freedesktop/DBus'
-ACTIONS = {'listActions', 'performAction', 'invoke', 'click', 'setValue'}
-DISCOVERY = {'listApps', 'findApps', 'getApp'}
-STATUS = {'getCapabilities', 'permissionStatus'}
-INPUT = {'typeText', 'pressKey', 'sendKeyEvent', 'mouseMove', 'toggleMouse', 'paste'}
-
-
-class BusLost(Exception):
-    """Transport failure, not an unreadable node in an otherwise live tree."""
-
-
-def system_input(params):
-    return params.get('useSystemInput') is True
-
-
-def digest(*parts):
-    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
-
-
-def action_names(names):
-    # Preserve DoAction indices and reserve even names occurring later in the
-    # list. A real action called 'action0' must not shadow an anonymous one.
-    reserved = set(names)
-    seen = set()
-    result = []
-    for index, name in enumerate(names):
-        if not name.strip() or name in seen:
-            name = f'action{index}'
-            while name in reserved:
-                name = '_' + name
-            reserved.add(name)
-        seen.add(name)
-        result.append(name)
-    return result
-
-
-def check_cancelled():
-    # NativeClient sends at most one operation at a time. The only other
-    # frame while it is pending is cancellation. Never queue input behind it.
-    if select.select([sys.stdin], [], [], 0)[0]:
-        raise Refusal('NATIVE_CANCELLED', 'Request interrupted; inspect fresh state')
-
-
-class InputChannel:
-    """uinput first: it is compositor-independent. wlr protocols are the fallback."""
-
-    def __init__(self):
-        self.kind = None
-        self.layout_reader = None
-        self.pointer = None
-        self.keyboard = None
-        try:
-            self.layout_reader = input_wlr.VirtualInput()
-        except (input_wlr.InputError, ImportError, OSError):
-            self.layout_reader = None
-        if input_uinput.available():
-            self.pointer = input_uinput.UinputPointer()
-            self.keyboard = input_uinput.UinputKeyboard()
-            self.kind = 'uinput'
-        elif self.layout_reader is not None:
-            self.pointer = self.layout_reader
-            self.keyboard = self.layout_reader
-            self.kind = 'wlr-virtual'
-        else:
-            raise Refusal('UNSUPPORTED_OPERATION', 'No usable input backend for this session')
-        # Let the compositor enumerate a freshly created kernel device.
-        time.sleep(0.6)
-
-    def layout(self):
-        if self.layout_reader is None:
-            raise Refusal('UNSUPPORTED_OPERATION', 'Window placement needs a Wayland layout')
-        return self.layout_reader.layout()
-
-    def move_fraction(self, fx, fy):
-        self.pointer.move_fraction(fx, fy)
-
-    def button(self, name, pressed):
-        self.pointer.button(name, pressed)
-
-    def type_text(self, text):
-        self.keyboard.type_text(text)
-
-    def press(self, name, modifiers=()):
-        self.keyboard.press(name, modifiers)
-
-    def key_event(self, name, pressed, modifiers=()):
-        self.keyboard.key_event(name, pressed, modifiers)
-
-    def close(self):
-        for device in (self.pointer, self.keyboard):
-            if device is not None and device is not self.layout_reader:
-                try:
-                    device.close()
-                except Exception:
-                    pass
-        if self.layout_reader is not None:
-            try:
-                self.layout_reader.close()
-            except Exception:
-                pass
-        self.pointer = self.keyboard = self.layout_reader = None
-
-
-class VirtualSeat:
-    """The virtual screen's own seat: pointer and keys exist only inside it."""
-
-    def __init__(self, world):
-        session = world.start()
-        saved = {key: os.environ.get(key) for key in ('WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR')}
-        os.environ.update(session.env())
-        try:
-            self.device = input_wlr.VirtualInput()
-        finally:
-            for key, value in saved.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
-
-    def layout(self):
-        return self.device.layout()
-
-    def move_fraction(self, fx, fy):
-        self.device.move_fraction(fx, fy)
-
-    def button(self, name, pressed):
-        self.device.button(name, pressed)
-
-    def type_text(self, text):
-        self.device.type_text(text)
-
-    def press(self, name, modifiers=()):
-        self.device.press(name, modifiers)
-
-    def key_event(self, name, pressed, modifiers=()):
-        self.device.key_event(name, pressed, modifiers)
-
-    def close(self):
-        try:
-            self.device.close()
-        except Exception:
-            pass
-
-
-class World:
-    """One computer-use world: its own accessibility bus, screen and seat.
-
-    The real world is the user's desktop, which the agent shares and can only
-    drive through consented applications. The virtual world is a headless
-    screen the agent owns outright; it runs the user's own files, and only the
-    screen, the input seat and the session buses are separate.
-    """
-
-    def __init__(self, label, factory=None):
-        self.label = label
-        self.factory = factory
-        self.bus = None
-        self.bus_id = None
-        self.session = None
-
-    @property
-    def virtual(self):
-        return self.factory is not None
-
-    @property
-    def display_name(self):
-        return '虚拟屏' if self.virtual else '真机'
-
-    def start(self):
-        """Start the virtual screen on first use, not at helper startup."""
-        if self.factory is not None and self.session is None:
-            self.session = self.factory()
-        return self.session
-
-    def connect(self, timeout):
-        if self.bus is not None:
-            return self.bus
-        address = None
-        if self.virtual:
-            # The virtual screen hands out its accessibility bus directly; the
-            # org.a11y.Bus lookup only exists on a shared desktop bus.
-            address = self.start().atspi_address
-        if not address:
-            session = dbus.SessionBus(private=True)
-            try:
-                address = session.call_blocking(
-                    'org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress', '', [], timeout=timeout)
-            finally:
-                session.close()
-        bus = dbus.bus.BusConnection(address)
-        bus.set_exit_on_disconnect(False)
-        try:
-            self.bus_id = bus.call_blocking(DBUS, DBUS_PATH, DBUS, 'GetId', '', [], timeout=timeout)
-        except (dbus.DBusException, OSError):
-            bus.close()
-            raise
-        self.bus = bus
-        return bus
-
-    def close(self):
-        if self.bus is not None:
-            try:
-                self.bus.close()
-            except Exception:
-                pass
-            self.bus = None
-        if self.session is not None:
-            self.session.close()
-            self.session = None
+from . import naming
+from .capture import portal, toplevel
+from .constants import ACTIONS, DBUS, DBUS_PATH, DISCOVERY, INPUT, REGISTRY, SPI, STATUS
+from .errors import BusLost, Refusal
+from .icons import icon_for
+from .input import uinput as input_uinput
+from .input import wlr as input_wlr
+from .input.channels import InputChannel, VirtualSeat
+from .session import virtualscreen
+from .util import action_names, check_cancelled, digest, system_input
+from .ui import annotate
+from .world import World
 
 
 class Desktop:
@@ -1063,40 +846,3 @@ class Desktop:
         # Annotate after the operation so the window cache it refreshed is used.
         self.annotate(world, pid, handle, params, root, name)
         return result
-
-
-def main():
-    limit = int(sys.argv[2])
-    deadline = int(sys.argv[3]) / 1000 if len(sys.argv) > 3 else 30
-    desktop = Desktop(int(sys.argv[1]) / 1000, max(0.1, deadline - 1), limit)
-    # Both worlds are always offered: the real desktop for taking over running
-    # applications, and a virtual screen for work the user's screen need not
-    # show. The virtual screen starts on first use, not at startup.
-    desktop.enable_virtual(os.environ.get('DSH_CUA_VIRTUAL_SCREEN_SIZE', '1280x720'))
-    try:
-        for line in sys.stdin:
-            if not line.strip():
-                continue
-            frame = json.loads(line)
-            if frame.get('type') == 'cancel':
-                continue
-            reply = {'id': frame['id']}
-            try:
-                reply['result'] = desktop.request(frame['method'], frame['params'])
-            except Refusal as error:
-                reply['error'] = dict(code=error.code, message=str(error))
-            except input_wlr.InputError as error:
-                reply['error'] = dict(code=error.code, message=str(error))
-            except (dbus.DBusException, OSError, ValueError, TypeError, OverflowError):
-                reply['error'] = dict(code='ACCESSIBILITY_ERROR', message='Check AT-SPI availability and refresh the application')
-            data = json.dumps(reply, ensure_ascii=False).encode()
-            if len(data) + 1 > limit:
-                data = json.dumps(dict(id=frame['id'], error=dict(code='NATIVE_RESPONSE_LIMIT', message='Reduce tree limits'))).encode()
-            sys.stdout.buffer.write(data + b'\n')
-            sys.stdout.buffer.flush()
-    finally:
-        desktop.close()
-
-
-if __name__ == '__main__':
-    main()

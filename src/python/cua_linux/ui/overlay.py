@@ -14,7 +14,7 @@ from PIL import Image, ImageChops
 from pywayland.client import Display
 from pywayland.protocol.wayland import WlCompositor, WlSeat, WlShm
 
-import wlr_layer_shell_unstable_v1 as layer_shell
+from ..protocols import wlr_layer_shell_unstable_v1 as layer_shell
 
 ARGB8888 = 0
 BYTES_PER_PIXEL = 4

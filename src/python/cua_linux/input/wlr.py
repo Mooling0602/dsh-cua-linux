@@ -132,8 +132,8 @@ class VirtualInput:
     def __init__(self):
         try:
             from pywayland.client import Display
-            import wlr_virtual_pointer_unstable_v1 as pointer_protocol
-            import virtual_keyboard_unstable_v1 as keyboard_protocol
+            from ..protocols import wlr_virtual_pointer_unstable_v1 as pointer_protocol
+            from ..protocols import virtual_keyboard_unstable_v1 as keyboard_protocol
         except ImportError as error:
             raise InputError('UNSUPPORTED_OPERATION', 'Wayland input bindings are not installed') from error
         self._pointer_protocol = pointer_protocol
@@ -164,7 +164,7 @@ class VirtualInput:
             return
         manager = None
         if 'zxdg_output_manager_v1' in self.globals:
-            import xdg_output_unstable_v1 as xdg
+            from ..protocols import xdg_output_unstable_v1 as xdg
             name, version = self.globals['zxdg_output_manager_v1']
             manager = self.registry.bind(name, xdg.ZxdgOutputManagerV1, min(version, 3))
         for name in names:

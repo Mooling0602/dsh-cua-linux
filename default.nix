@@ -13,7 +13,7 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p "$out/node_modules/@deepseek-ai" "$out/bin"
     cp ${./package.json} "$out/package.json"
-    cp ${./index.js} "$out/index.js"
+    cp -r ${./src} "$out/src"
     cp -r ${./locale} "$out/locale"
     cp -r ${./skills} "$out/skills"
     ln -s ${provider} "$out/node_modules/@deepseek-ai/dsh-cua"
@@ -22,7 +22,7 @@ stdenvNoCC.mkDerivation {
   '';
   doInstallCheck = true;
   installCheckPhase = ''
-    ${lib.getExe nodejs_24} --expose-internals ${./test.mjs} "$out"
+    ${lib.getExe nodejs_24} --expose-internals ${./tests/test.mjs} "$out"
   '';
   meta.platforms = [ "x86_64-linux" ];
 }

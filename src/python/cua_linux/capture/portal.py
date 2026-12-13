@@ -13,16 +13,12 @@ from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 from PIL import Image
 
+from ..errors import Refusal
+
 SERVICE = 'org.freedesktop.portal.Desktop'
 DESKTOP = '/org/freedesktop/portal/desktop'
 CAST = 'org.freedesktop.portal.ScreenCast'
 WINDOW = 2
-
-
-class Refusal(Exception):
-    def __init__(self, code, message):
-        self.code = code
-        super().__init__(message)
 
 
 def available():

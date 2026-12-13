@@ -4,7 +4,10 @@ from unittest.mock import Mock, patch
 
 import dbus
 
-from helper import DBUS, REGISTRY, SPI, Desktop, Refusal, action_names
+from cua_linux.constants import DBUS, REGISTRY, SPI
+from cua_linux.desktop import Desktop
+from cua_linux.errors import Refusal
+from cua_linux.util import action_names
 
 
 def error(name):
@@ -18,7 +21,7 @@ class TransportTests(unittest.TestCase):
         self.old.call_blocking.side_effect = error('Disconnected')
         self.desktop.apps['old'] = (REGISTRY, 'id', 'app', self.desktop.worlds['real'])
         self.desktop.snapshots['old'] = ('snapshot', None, {})
-        self.enterContext(patch('helper.check_cancelled'))
+        self.enterContext(patch('cua_linux.desktop.check_cancelled'))
         self.session = self.enterContext(patch('dbus.SessionBus')).return_value
         self.new = self.enterContext(patch('dbus.bus.BusConnection')).return_value
 

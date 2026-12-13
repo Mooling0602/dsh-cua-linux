@@ -5,7 +5,7 @@ import struct
 import unittest
 from unittest import mock
 
-import input_wlr
+from cua_linux.input import wlr as input_wlr
 
 
 class KeymapTest(unittest.TestCase):
@@ -85,14 +85,14 @@ class LayoutTest(unittest.TestCase):
 
 class UinputTest(unittest.TestCase):
     def channel(self):
-        import input_uinput
+        from cua_linux.input import uinput as input_uinput
         channel = input_uinput.UinputPointer.__new__(input_uinput.UinputPointer)
         written = []
         channel.fd = 1
         return channel, written
 
     def test_fraction_clamps_and_scales(self):
-        import input_uinput
+        from cua_linux.input import uinput as input_uinput
         channel, written = self.channel()
         import os
         real = os.write
@@ -111,7 +111,7 @@ class UinputTest(unittest.TestCase):
         self.assertEqual(low_x[4], 0)
 
     def test_available_reports_a_bool(self):
-        import input_uinput
+        from cua_linux.input import uinput as input_uinput
         self.assertIsInstance(input_uinput.available(), bool)
 
 

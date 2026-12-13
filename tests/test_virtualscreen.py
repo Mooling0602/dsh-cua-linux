@@ -5,8 +5,10 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from helper import Desktop, VirtualSeat, World
-import virtualscreen
+from cua_linux.desktop import Desktop
+from cua_linux.input.channels import VirtualSeat
+from cua_linux.session import virtualscreen
+from cua_linux.world import World
 
 
 class DesktopEntryTests(unittest.TestCase):
@@ -76,7 +78,7 @@ class SessionPlacementTests(unittest.TestCase):
 class WorldRoutingTests(unittest.TestCase):
     def setUp(self):
         self.desktop = Desktop(1, visual=False)
-        self.enterContext(patch('helper.check_cancelled'))
+        self.enterContext(patch('cua_linux.desktop.check_cancelled'))
 
     def test_virtual_world_starts_only_when_used(self):
         factory = Mock()
@@ -103,7 +105,7 @@ class WorldRoutingTests(unittest.TestCase):
         session.env.return_value = dict(os.environ, WAYLAND_DISPLAY='wayland-9', XDG_RUNTIME_DIR='/tmp/x')
         world = self.desktop.worlds['virtual']
         world.session = session
-        with patch('helper.input_wlr.VirtualInput') as device:
+        with patch('cua_linux.input.channels.wlr.VirtualInput') as device:
             seat = VirtualSeat(world)
         seat.move_fraction(0.5, 0.5)
         device.return_value.move_fraction.assert_called_once_with(0.5, 0.5)
@@ -171,6 +173,14 @@ class ThemeTests(unittest.TestCase):
 
 
 class EnvironmentTests(unittest.TestCase):
+    def test_accessibility_services_fall_back_to_distro_paths(self):
+        with patch.dict(os.environ, {}, clear=True), \
+                patch.object(virtualscreen.glob, 'glob', return_value=[]), \
+                patch.object(virtualscreen.os.path, 'isdir',
+                             side_effect=lambda path: path == '/usr/share/dbus-1/accessibility-services'):
+            self.assertEqual(virtualscreen.atspi_services(),
+                             '/usr/share/dbus-1/accessibility-services')
+
     def test_session_env_enables_toolkit_accessibility(self):
         session = virtualscreen.Session(1280, 720)
         session.display, session.swaysock = 'wayland-1', '/tmp/sway.sock'

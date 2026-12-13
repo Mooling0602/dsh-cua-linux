@@ -5,7 +5,8 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from helper import Desktop, Refusal
+from cua_linux.desktop import Desktop
+from cua_linux.errors import Refusal
 
 
 def png(width=4, height=3):
@@ -21,9 +22,10 @@ ROWS = [dict(id='window-1', pid=42, app='wechat', title='微信', x=10, y=20,
 class VisualApplicationTests(TestCase):
     def setUp(self):
         self.desktop = Desktop(1)
-        self.enterContext(patch('helper.check_cancelled'))
+        self.enterContext(patch('cua_linux.desktop.check_cancelled'))
+        self.enterContext(patch.object(Desktop, 'annotate', return_value=None))
         self.enterContext(patch.object(Desktop, 'discover', return_value=[]))
-        self.windows = self.enterContext(patch('helper.toplevel.windows', return_value=ROWS))
+        self.windows = self.enterContext(patch('cua_linux.desktop.toplevel.windows', return_value=ROWS))
 
     def app(self):
         rows = self.desktop.request('listApps', {})

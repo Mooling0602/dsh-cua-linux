@@ -47,7 +47,7 @@ export function apply(ctx, config) {
   // explicit system-input switch, which the Host passes per request and the
   // helper enforces per world.
   const methods = [...baseMethods, ...inputMethods]
-  const skillPath = fileURLToPath(new URL('./skills/dsh-cua-linux-doc.md', import.meta.url))
+  const skillPath = fileURLToPath(new URL('../skills/dsh-cua-linux-doc.md', import.meta.url))
   ctx.inject(['skills'], (ctx) => {
     ctx.skills.register({
       name: 'dsh-cua-linux-doc',
@@ -57,7 +57,7 @@ export function apply(ctx, config) {
     })
   })
   installCua(ctx, config, {
-    helperPath: fileURLToPath(new URL('./bin/dsh-cua-atspi', import.meta.url)),
+    helperPath: fileURLToPath(new URL('../bin/dsh-cua-atspi', import.meta.url)),
     createChannel, acceptsPidSelector: true,
     capabilities: { platform: 'linux', methods, appLevelAccessibility: true, systemInput: true,
       keyboard: ['app', 'window'], browser: false, coordinateSpace: 'screenshot-pixels' },

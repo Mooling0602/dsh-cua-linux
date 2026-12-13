@@ -10,7 +10,7 @@ import os
 import struct
 import time
 
-from input_wlr import CHARS, EVDEV_KEY, MODIFIERS, InputError, key_for
+from .wlr import CHARS, EVDEV_KEY, MODIFIERS, InputError, key_for
 
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
 SYN_REPORT = 0

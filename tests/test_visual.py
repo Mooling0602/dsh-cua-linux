@@ -10,10 +10,11 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from helper import Desktop, Refusal, SPI
-from icons import generic_icon, icon_for
-import portal
-import toplevel
+from cua_linux.capture import portal, toplevel
+from cua_linux.constants import SPI
+from cua_linux.desktop import Desktop
+from cua_linux.errors import Refusal
+from cua_linux.icons import generic_icon, icon_for
 
 
 class IconTests(TestCase):
@@ -40,7 +41,8 @@ class SelectionTests(TestCase):
     def test_requires_unique_matching_native_pid_and_window(self):
         row = dict(pid=10, title='Test', visible=True, w=300, h=260, minimized=False, x=40, y=25,
                    xwayland=False, id='a' * 32)
-        with patch('toplevel.umbriel_command', return_value='fixture'), patch('subprocess.run') as run:
+        with patch('cua_linux.capture.toplevel.umbriel_command', return_value='fixture'), \
+                patch('subprocess.run') as run:
             for rows in [[], [row, dict(row, id='b' * 32)], [dict(row, pid=11)], [dict(row, visible=False)],
                          [dict(row, xwayland=True)], [dict(row, id='-o')], [dict(row, w=301)]]:
                 run.return_value.stdout = json.dumps(rows)
@@ -52,7 +54,8 @@ class SelectionTests(TestCase):
             self.assertEqual(toplevel.placement(10, 'Test', (300, 260)), (row['id'], 40, 25))
 
     def test_never_falls_back_to_picker(self):
-        with patch.dict(os.environ, {}, clear=True), patch('portal.available', return_value=True) as picker:
+        with patch.dict(os.environ, {}, clear=True), \
+                patch('cua_linux.capture.portal.available', return_value=True) as picker:
             self.assertIsNone(toplevel.backend())
             picker.assert_not_called()
             os.environ['DSH_CUA_CAPTURE'] = 'portal'
@@ -78,16 +81,19 @@ class SelectionTests(TestCase):
 class WindowTests(TestCase):
     def setUp(self):
         self.d = Desktop(1)
+        self.enterContext(patch.object(Desktop, 'annotate', return_value=None))
         self.root, self.win, self.hit = ((':1.3', '/' + name) for name in ('app', 'win', 'hit'))
         self.d.apps['a'] = self.root, 'key', 'test', self.d.worlds['real']
         self.d.identity = Mock(return_value=(42, '/test', 'key'))
         self.row = dict(title='test', isOnScreen=True, bounds=dict(x=0, y=0, width=300, height=260))
         self.d.windows = Mock(return_value={'w': (self.win, self.row)})
         self.params = dict(appHandle='a', windowId='w')
-        self.mode = self.enterContext(patch('toplevel.backend', return_value='verified'))
-        self.resolve = self.enterContext(patch('toplevel.resolve', return_value='id'))
-        self.capture = self.enterContext(patch('toplevel.capture', return_value=(b'png', 450, 390)))
-        self.picker = self.enterContext(patch('portal.capture', return_value=(b'png', 450, 390)))
+        self.mode = self.enterContext(patch('cua_linux.capture.toplevel.backend', return_value='verified'))
+        self.resolve = self.enterContext(patch('cua_linux.capture.toplevel.resolve', return_value='id'))
+        self.capture = self.enterContext(
+            patch('cua_linux.capture.toplevel.capture', return_value=(b'png', 450, 390)))
+        self.picker = self.enterContext(
+            patch('cua_linux.capture.portal.capture', return_value=(b'png', 450, 390)))
 
     def click(self):
         return self.d.request('click', dict(self.params, x=192.1, y=202.5))

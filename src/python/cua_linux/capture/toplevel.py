@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import time
 
-import portal
-from portal import Refusal
+from ..errors import Refusal
+from . import portal
 
 
 def backend(session=None):

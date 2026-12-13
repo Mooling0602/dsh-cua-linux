@@ -8,11 +8,8 @@ import unittest
 
 from PIL import Image
 
-import annotate
-import indicator
-import naming
-import overlay
-import preview
+from cua_linux import naming
+from cua_linux.ui import annotate, indicator, overlay, preview
 
 
 class PixelTests(unittest.TestCase):
@@ -87,28 +84,26 @@ class IndicatorTests(unittest.TestCase):
         state.hide_pointer.assert_called_once()
 
     def test_window_listing_survives_a_broken_compositor(self):
-        with patch('indicator.subprocess.run', side_effect=OSError):
+        with patch('cua_linux.ui.indicator.subprocess.run', side_effect=OSError):
             self.assertEqual(indicator.windows(), [])
         done = Mock(returncode=0, stdout=json.dumps([dict(pid=1, title='t')]).encode())
-        with patch('indicator.subprocess.run', return_value=done):
+        with patch('cua_linux.ui.indicator.subprocess.run', return_value=done):
             self.assertEqual(indicator.windows()[0]['pid'], 1)
 
 
 class SpawnTests(unittest.TestCase):
-    def test_daemons_run_from_the_module_directory(self):
-        # The packaged modules are symlinks into the store and Python resolves
-        # a script before choosing sys.path[0]; resolve() would point at
-        # /nix/store and the sibling imports would be lost.
+    def test_daemons_run_from_the_package_root(self):
         self.assertEqual(annotate.HERE, Path(annotate.__file__).parent)
+        self.assertEqual(annotate.ROOT, annotate.HERE.parents[1])
 
     def test_spawn_bootstraps_the_module_path(self):
-        with patch('annotate.subprocess.Popen') as popen:
-            annotate.spawn('preview.py', 'wayland-1', '/tmp/runtime', '1280', '720')
+        with patch('cua_linux.ui.annotate.subprocess.Popen') as popen:
+            annotate.spawn('cua_linux.ui.preview', 'wayland-1', '/tmp/runtime', '1280', '720')
         argv = popen.call_args.args[0]
         self.assertEqual(argv[0], annotate.sys.executable)
         self.assertEqual(argv[1], '-c')
-        self.assertIn(repr(str(annotate.HERE)), argv[2])
-        self.assertIn('preview.py', argv[2])
+        self.assertIn(repr(str(annotate.ROOT)), argv[2])
+        self.assertIn('cua_linux.ui.preview', argv[2])
 
 
 class AnnotationClientTests(unittest.TestCase):
@@ -116,7 +111,7 @@ class AnnotationClientTests(unittest.TestCase):
         os.environ['DSH_CUA_INDICATOR'] = '0'
         self.addCleanup(os.environ.pop, 'DSH_CUA_INDICATOR', None)
         client = annotate.Annotations()
-        with patch('annotate.subprocess.Popen') as popen:
+        with patch('cua_linux.ui.annotate.subprocess.Popen') as popen:
             client.window(1, 'app', (100, 100))
         self.assertFalse(client.available)
         popen.assert_not_called()
@@ -158,7 +153,7 @@ class AnnotationClientTests(unittest.TestCase):
         os.environ['DSH_CUA_PREVIEW'] = '0'
         self.addCleanup(os.environ.pop, 'DSH_CUA_PREVIEW', None)
         os.environ['WAYLAND_DISPLAY'] = 'wayland-0'
-        with patch('annotate.subprocess.Popen') as popen:
+        with patch('cua_linux.ui.annotate.subprocess.Popen') as popen:
             annotate.Preview().start('wayland-1', '/tmp', 1280, 720)
         popen.assert_not_called()
 

@@ -22,8 +22,8 @@ import time
 
 from PIL import Image, ImageDraw, ImageFont
 
-import naming
-from overlay import LayerClient
+from .. import naming
+from .overlay import LayerClient
 
 MAX_WIDTH = 760
 MIN_WIDTH = 320
