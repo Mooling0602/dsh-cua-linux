@@ -1,5 +1,5 @@
 { lib, writeShellScriptBin, python3, glib, gst_all_1, pipewire, grim,
-  libxkbcommon, xkeyboard-config, dbus, sway, at-spi2-core }:
+  libxkbcommon, xkeyboard-config, dbus, sway, at-spi2-core, librsvg }:
 let
   python = python3.withPackages (p: [ p.dbus-python p.pygobject3 p.pillow p.pywayland ]);
   source = ./src/python;
@@ -11,6 +11,7 @@ writeShellScriptBin "dsh-cua-atspi" ''
   # The virtual screen's bus activates org.a11y.Bus from this directory.
   export DSH_CUA_ATSPI_DATA="${at-spi2-core}/share"
   export DSH_CUA_ATSPI_SERVICES="${at-spi2-core}/share/dbus-1/accessibility-services"
+  export DSH_CUA_RSVG_CONVERT="${lib.getExe' librsvg "rsvg-convert"}"
   export GI_TYPELIB_PATH=${lib.getLib glib}/lib/girepository-1.0
   export GST_PLUGIN_PATH_1_0= GST_PLUGIN_PATH=
   export GST_PLUGIN_SYSTEM_PATH_1_0=${lib.makeSearchPath "lib/gstreamer-1.0" (map lib.getLib plugins)}

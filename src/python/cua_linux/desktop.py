@@ -73,6 +73,7 @@ class Desktop:
         return world
 
     def close(self):
+        self.close_virtual()
         for device in self.inputs.values():
             try:
                 device.close()
@@ -80,9 +81,28 @@ class Desktop:
                 pass
         self.inputs.clear()
         self.annotations.close()
+        self.worlds['real'].close()
+
+    def close_virtual(self):
+        """Drop only this helper's private screen; the real seat stays live."""
         self.preview.close()
-        for world in self.worlds.values():
-            world.close()
+        world = self.worlds.get('virtual')
+        if world is None:
+            return
+        device = self.inputs.pop(world.label, None)
+        if device is not None:
+            try:
+                device.close()
+            except Exception:
+                pass
+        for handle, entry in list(self.apps.items()):
+            if (entry['world'] if isinstance(entry, dict) else entry[3]) is world:
+                del self.apps[handle]
+                self.frames.pop(handle, None)
+                self.snapshots.pop(handle, None)
+        if self.active is world:
+            self.scope(self.worlds['real'])
+        world.close()
 
     def offer_preview(self):
         """Mirror the virtual screen on the user's desktop once it exists."""
@@ -114,7 +134,14 @@ class Desktop:
         if world.virtual:
             self.offer_preview()
             if bounds['width'] > 0 and bounds['height'] > 0:
-                self.preview.focus(name, bounds)
+                # Wayland AT-SPI often reports (0, 0) even for centered dialogs.
+                if self.preview.running:
+                    try:
+                        _, x, y = world.session.placement(pid, row['title'], (bounds['width'], bounds['height']))
+                    except (Refusal, OSError, ValueError):
+                        self.preview.screen()
+                        return
+                    self.preview.focus(name, dict(bounds, x=x, y=y))
             return
         self.annotations.window(pid, row['title'], (bounds['width'], bounds['height']))
 
@@ -196,7 +223,7 @@ class Desktop:
             return []
         try:
             return toplevel.windows(world.session if world.virtual else None)
-        except (Refusal, virtualscreen.VirtualScreenError):
+        except Refusal:
             return []
 
     def visual_entry(self, world, pid, rows):
@@ -301,9 +328,10 @@ class Desktop:
                 except OSError:
                     exe = ''
         else:
+            exe = match['exe']
+            row = dict(row, name=application_name(executable=exe, title=row['name']))
             self.apps[handle] = dict(kind='atspi', ref=match['ref'], key=row['id'],
                                      name=row['name'], world=world)
-            exe = match['exe']
         result = dict(appHandle=handle, name=row['name'], running=True,
                       authorization=dict(id=row['id'], name=row['name'], executablePath=exe, persistable=False))
         if icon := icon_for(exe):

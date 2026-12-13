@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 from .naming import message_locale
@@ -90,7 +91,7 @@ def _localized(values, key):
     return (values.get(key) or '').strip() or None
 
 
-def _exec_tokens(values):
+def _exec_tokens(values, target):
     for key in ('TryExec', 'Exec'):
         value = values.get(key, '')
         if not value:
@@ -99,6 +100,12 @@ def _exec_tokens(values):
             tokens = shlex.split(value)
         except ValueError:
             tokens = value.split()
+        # A bare Exec=dolphin resolves via PATH. Do not mistake arguments
+        # for executable names, or match based on a basename alone.
+        if tokens and tokens[0] == target.name.removeprefix('.').removesuffix('-wrapped'):
+            resolved = shutil.which(tokens[0])
+            if resolved:
+                yield resolved
         for token in tokens:
             if token.startswith('/'):
                 yield token
@@ -113,13 +120,16 @@ def _same_executable(values, executable):
     except OSError:
         target_real = target
     root = _store_root(target)
-    for token in _exec_tokens(values):
+    for token in _exec_tokens(values, target):
         candidate = Path(token)
         try:
             candidate_real = candidate.resolve()
         except OSError:
             candidate_real = candidate
         if candidate_real == target_real or candidate == target:
+            return True
+        if (root is not None and candidate_real.parent == target_real.parent
+                and target_real.name == f'.{candidate_real.name}-wrapped'):
             return True
         if root is not None and _store_root(candidate) == root:
             target_name = target.name.casefold()
@@ -133,7 +143,7 @@ def desktop_entry(app_id=None, executable=None):
     """First matching desktop entry, preferring an exact application id."""
     app_id = (app_id or '').strip()
     wanted = app_id.casefold()
-    for share in share_dirs(executable):
+    for share in share_dirs(executable) if wanted else ():
         directory = share / 'applications'
         try:
             entries = sorted(directory.glob('*.desktop')) if directory.is_dir() else []

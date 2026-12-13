@@ -60,6 +60,37 @@ class IconTests(TestCase):
         with patch.dict(os.environ, {'XDG_DATA_DIRS': '/nonexistent'}):
             self.assertEqual(application_name('wechat', '微信', None), '微信')
 
+    def test_wrapped_atspi_app_with_bare_exec_and_scalable_icon(self):
+        with TemporaryDirectory() as root, patch.dict(os.environ, PATH=root, XDG_DATA_DIRS=root,
+                                                       DSH_CUA_RSVG_CONVERT='/test/rsvg-convert'):
+            share = Path(root)
+            exe = share / '.dolphin-wrapped'
+            exe.touch(mode=0o755)
+            (share / 'dolphin').touch(mode=0o755)
+            (share / 'applications').mkdir()
+            (share / 'applications/org.kde.dolphin.desktop').write_text(
+                '[Desktop Entry]\nName=Dolphin\nExec=dolphin %U\nIcon=org.kde.dolphin\n')
+            icon = share / 'icons/hicolor/scalable/apps/org.kde.dolphin.svg'
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(b'<svg/>')
+            raster = BytesIO()
+            Image.new('RGB', (64, 64), 'blue').save(raster, format='PNG')
+            d = Desktop(1, visual=False)
+            d.enable_virtual()
+            row = dict(id='verified', pid=42, name='dolphin')
+            d.discover = Mock(return_value=[(row, 'peer', str(exe), d.worlds['virtual'])])
+            d.frames_only = Mock(return_value=False)
+            with patch('cua_linux.apps._store_root', return_value=share), \
+                    patch('cua_linux.icons.subprocess.run') as render:
+                render.return_value.stdout = raster.getvalue()
+                result = d.request('getApp', {'selector': 'verified'})
+                self.assertEqual(result['authorization']['name'], 'Dolphin')
+                self.assertEqual(result['authorization']['id'], 'verified')
+                self.assertNotEqual(result['applicationIcon'], generic_icon())
+                self.assertEqual(render.call_args.kwargs['input'], icon.read_bytes())
+                render.side_effect = OSError()
+                self.assertEqual(icon_for(str(exe)), generic_icon())
+
 
 class SelectionTests(TestCase):
     def test_requires_unique_matching_native_pid_and_window(self):

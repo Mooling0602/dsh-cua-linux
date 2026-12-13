@@ -26,6 +26,8 @@ class VisualApplicationTests(TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {'LC_ALL': 'zh_CN.UTF-8'}))
         self.desktop = Desktop(1)
+        self.desktop.annotations.disabled = True
+        self.addCleanup(self.desktop.close)
         self.enterContext(patch('cua_linux.desktop.check_cancelled'))
         self.enterContext(patch.object(Desktop, 'annotate', return_value=None))
         self.enterContext(patch.object(Desktop, 'discover', return_value=[]))

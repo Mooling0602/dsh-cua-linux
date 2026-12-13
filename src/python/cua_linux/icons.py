@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import os
 import re
+import subprocess
 
 from PIL import Image, ImageDraw
 
@@ -84,6 +85,7 @@ def candidates(executable):
         for share in shares:
             for size in (64, 48, 96, 128, 32, 256, 512, 24, 16):
                 yield share / 'icons' / 'hicolor' / f'{size}x{size}' / 'apps' / f'{name}.png'
+            yield share / 'icons' / 'hicolor' / 'scalable' / 'apps' / f'{name}.svg'
             yield share / 'pixmaps' / f'{name}.png'
     for share in shares:
         for size in (64, 48, 96, 128, 32, 256, 512, 24, 16):
@@ -105,9 +107,19 @@ def icon_for(path):
         try:
             if not candidate.is_file() or candidate.stat().st_size > 2**20:
                 continue
-            with Image.open(candidate, formats=['PNG']) as image:
+            source = candidate
+            if candidate.suffix == '.svg':
+                renderer = os.environ.get('DSH_CUA_RSVG_CONVERT')
+                if not renderer:
+                    continue
+                # No base URI for external file references; never pass SVG to the UI.
+                result = subprocess.run([renderer, '-a', '-w', '64', '-h', '64'],
+                                        input=candidate.read_bytes(), stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, check=True, timeout=2)
+                source = BytesIO(result.stdout)
+            with Image.open(source, formats=['PNG']) as image:
                 if max(image.size) <= 1024:
                     return encode(image.convert('RGBA'))
-        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, subprocess.SubprocessError):
             continue
     return generic_icon()

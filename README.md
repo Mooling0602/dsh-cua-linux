@@ -18,4 +18,6 @@ This repository is for packagers. You cannot install it as a standalone plugin i
 
 To keep working without interruption, choose an application that is not running. For example: “Open the calculator on the virtual screen, calculate 37 × 24 and tell me the result.” The virtual screen has its own pointer and keyboard, but applications can still access your files and settings.
 
+To release the virtual screen without ending the session, ask the agent to quit the applications it opened there. The preview and private screen close automatically once those processes have exited and no windows remain. Pausing between commands does not close an open application.
+
 See [CONTEXT.md](CONTEXT.md) for packaging and maintenance notes.

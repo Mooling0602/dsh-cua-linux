@@ -1,11 +1,15 @@
 """Offline regressions for the virtual screen and the two-world routing."""
+from io import BytesIO
+import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from cua_linux import cli
 from cua_linux.desktop import Desktop
+from cua_linux.errors import Refusal
 from cua_linux.input.channels import VirtualSeat
 from cua_linux.session import virtualscreen
 from cua_linux.world import World
@@ -51,6 +55,43 @@ class DesktopEntryTests(unittest.TestCase):
 class SessionPlacementTests(unittest.TestCase):
     def setUp(self):
         self.session = virtualscreen.Session(1280, 720)
+        self.addCleanup(self.session.close)
+
+    def test_floating_dialog_uses_client_area_not_bordered_container(self):
+        node = dict(pid=42, name='Dialog', rect=dict(x=345, y=275, width=590, height=171),
+                    window_rect=dict(x=2, y=0, width=586, height=169))
+        self.session.swaymsg = Mock(return_value=json.dumps(dict(floating_nodes=[node])))
+        self.assertEqual(self.session.placement(42, 'Dialog', (586, 169)),
+                         ('virtual:347,275 586x169', 347, 275))
+        with self.assertRaises(Refusal) as caught:
+            self.session.placement(42, 'Dialog', (590, 171))
+        self.assertEqual(caught.exception.code, 'WINDOW_CHANGED')
+
+    def test_partial_start_is_reaped_even_on_termination(self):
+        with patch.object(self.session, '_start', side_effect=SystemExit(0)), self.assertRaises(SystemExit):
+            self.session.start()
+        self.assertFalse(Path(self.session.runtime).exists())
+        self.assertTrue(self.session._log.closed)
+
+    def test_last_app_exit_waits_for_forked_windows_and_ignores_query_failures(self):
+        s = self.session
+        s.sway = Mock()
+        s.sway.poll.return_value = None
+        s.apps = [Mock()]
+        s.apps[0].poll.return_value = None
+        self.assertFalse(s.finished())
+        s.apps[0].poll.return_value = 0
+        s.windows = Mock(side_effect=[[dict(pid=10)], Refusal('SCREENSHOT_FAILED', 'timeout'), []])
+        with patch('time.monotonic', side_effect=[0, 2, 3, 5, 6, 8]):
+            self.assertEqual([s.finished() for _ in range(6)], [False] * 5 + [True])
+        s.sway.poll.return_value = 0
+        self.assertTrue(s.finished())
+
+    def test_never_descend_into_active_document_portal(self):
+        with patch('os.path.ismount', return_value=True), patch('time.monotonic', side_effect=[0, 1, 2]), \
+                patch('shutil.rmtree') as remove:
+            self.session.close()
+            remove.assert_not_called()
 
     def test_placement_claims_the_one_window_matching_pid_and_size(self):
         self.session.windows = Mock(return_value=[
@@ -75,6 +116,23 @@ class SessionPlacementTests(unittest.TestCase):
             self.session.capture('umbriel:abc', 5)
 
 
+class ChannelTests(unittest.TestCase):
+    def test_changed_dialog_does_not_disconnect_the_next_request(self):
+        frames = [json.dumps(dict(id=i, method=method, params={}))
+                  for i, method in enumerate(('screenshot', 'listWindows'))]
+        output = BytesIO()
+        with patch.object(cli, 'Desktop') as desktop, patch.object(cli, 'requests', return_value=frames), \
+                patch.object(cli.signal, 'signal'), patch.object(cli.sys, 'argv', ['helper', '500', '65536']), \
+                patch.object(cli.sys, 'stdout', Mock(buffer=output)):
+            desktop.return_value.request.side_effect = [
+                virtualscreen.VirtualScreenError('WINDOW_CHANGED', 'Ambiguous dialog'), []]
+            cli.main()
+        failed, succeeded = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(failed['error']['code'], 'WINDOW_CHANGED')
+        self.assertEqual(succeeded, dict(id=1, result=[]))
+        desktop.return_value.close.assert_called_once()
+
+
 class WorldRoutingTests(unittest.TestCase):
     def setUp(self):
         self.desktop = Desktop(1, visual=False)
@@ -86,6 +144,40 @@ class WorldRoutingTests(unittest.TestCase):
         self.assertFalse(world.virtual is False)
         self.assertEqual(factory.call_count, 0)
         self.assertIsNone(world.session)
+
+    def test_virtual_cleanup_preserves_real_handles_and_input(self):
+        d = self.desktop
+        d.enable_virtual()
+        world = d.scope(d.worlds['virtual'])
+        world.session = session = Mock()
+        d.preview = Mock()
+        d.apps = {label: dict(world=w) for label, w in d.worlds.items()}
+        d.frames = dict.fromkeys(d.apps)
+        d.snapshots = dict.fromkeys(d.apps)
+        real, private = Mock(), Mock()
+        d.inputs = dict(real=real, virtual=private)
+        d.close_virtual()
+        d.preview.close.assert_called_once()
+        session.close.assert_called_once()
+        private.close.assert_called_once()
+        real.close.assert_not_called()
+        for cache in (d.inputs, d.apps, d.frames, d.snapshots):
+            self.assertEqual(list(cache), ['real'])
+        self.assertIs(d.active, d.worlds['real'])
+        self.assertIsNone(world.session)
+        d.close_virtual()
+        session.close.assert_called_once()
+
+    def test_dialog_preview_uses_compositor_origin(self):
+        d = self.desktop
+        d.enable_virtual()
+        world = d.worlds['virtual']
+        world.session = Mock()
+        world.session.placement.return_value = ('virtual:347,275 586x169', 347, 275)
+        d.preview = Mock()
+        d.rows['dialog'] = dict(title='Dialog', bounds=dict(x=0, y=0, width=586, height=169))
+        d.annotate(world, 42, 'h', {'windowId': 'dialog'}, None, 'Dolphin')
+        d.preview.focus.assert_called_once_with('Dolphin', dict(x=347, y=275, width=586, height=169))
 
     def test_enable_virtual_registers_without_starting_it(self):
         self.desktop.enable_virtual('800x600')
@@ -165,6 +257,7 @@ class ThemeTests(unittest.TestCase):
 
     def test_session_env_carries_the_theme(self):
         session = virtualscreen.Session(1280, 720)
+        self.addCleanup(session.close)
         session.gtk_theme = 'adw-gtk3'
         session.display, session.swaysock = 'wayland-1', '/tmp/sway.sock'
         session.bus_address = 'unix:path=/tmp/session'
@@ -183,6 +276,7 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_session_env_enables_toolkit_accessibility(self):
         session = virtualscreen.Session(1280, 720)
+        self.addCleanup(session.close)
         session.display, session.swaysock = 'wayland-1', '/tmp/sway.sock'
         session.bus_address = 'unix:path=/tmp/session'
         session.atspi_address = 'unix:path=/tmp/at-spi'

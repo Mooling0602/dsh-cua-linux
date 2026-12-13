@@ -17,19 +17,20 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
 import time
 
+from ..errors import Refusal
+
 DARK = '#000000'
 LIGHT = '#ffffff'
 
 
-class VirtualScreenError(Exception):
-    def __init__(self, code, message):
-        self.code = code
-        super().__init__(message)
+class VirtualScreenError(Refusal):
+    """Report an operation failure without tearing down the JSONL channel."""
 
 
 def _find(name, patterns):
@@ -226,6 +227,7 @@ class Session:
         self.a11y = None
         self.atspi_address = None
         self.apps = []
+        self._empty_since = None
         self.seat = None
         self._log = tempfile.TemporaryFile()
 
@@ -250,6 +252,14 @@ class Session:
         return env
 
     def start(self, timeout=20):
+        try:
+            return self._start(timeout)
+        except BaseException:
+            # World.start has not received the session yet, even on SIGTERM.
+            self.close()
+            raise
+
+    def _start(self, timeout):
         self.background = preferred_background(self.background)
         self.gtk_theme = host_gtk_theme()
         with open(os.path.join(self.runtime, 'sway.conf'), 'w') as handle:
@@ -305,7 +315,9 @@ class Session:
 
     def _start_bus(self):
         daemon = _find('dbus-daemon', [])
+        # Activated portals can outlive their bus. Keep them in a private group.
         self.bus = subprocess.Popen([daemon, '--session', '--nofork', '--print-address=1'],
+                                    process_group=0,
                                     env=dict(os.environ, XDG_RUNTIME_DIR=self.runtime,
                                              XDG_DATA_DIRS=_data_dirs()),
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -372,6 +384,23 @@ class Session:
             time.sleep(0.1)
         raise VirtualScreenError('SCREENSHOT_FAILED', "The virtual screen's compositor never answered")
 
+    def finished(self):
+        """Do not mistake a launcher that forked a GUI for a closed app."""
+        if self.sway.poll() is not None:
+            return True
+        if any(app.poll() is None for app in self.apps):
+            return False
+        now = time.monotonic()
+        if self._empty_since is None:
+            self._empty_since = now
+        elif now - self._empty_since >= 2:
+            self._empty_since = None
+            try:
+                return not self.windows()
+            except (Refusal, ValueError, OSError):
+                return False  # A failed query is not evidence that the screen is empty.
+        return False
+
     def close(self):
         if self.seat is not None:
             try:
@@ -379,21 +408,37 @@ class Session:
             except Exception:
                 pass
             self.seat = None
-        for app in self.apps:
-            if app.poll() is None:
-                app.terminate()
-        for app in self.apps:
-            try:
-                app.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                app.kill()
-        for process in (self.a11y, self.sway, self.bus):
-            if process and process.poll() is None:
-                process.terminate()
+        # All children share one deadline inside NativeClient's shutdown grace.
+        children = [p for p in (*self.apps, self.a11y, self.sway, self.bus) if p is not None]
+        for process in children:
+            if process.poll() is not None:
+                continue
+            if process is self.bus:
                 try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.terminate()
+        deadline = time.monotonic() + 1
+        for process in children:
+            try:
+                process.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
+        self.apps.clear()
+        self.a11y = self.sway = self.bus = None
+        self._log.close()
+        # Never recurse into a live document portal. Its FUSE mount can take
+        # a moment to disappear after the private bus stops.
+        deadline = time.monotonic() + 0.75
+        while os.path.ismount(os.path.join(self.runtime, 'doc')):
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(0.025)
         shutil.rmtree(self.runtime, ignore_errors=True)
 
     # -- applications ------------------------------------------------------
@@ -402,6 +447,7 @@ class Session:
                                  stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                  start_new_session=True)
         self.apps.append(child)
+        self._empty_since = None
         return child
 
     def launch_entry(self, entry):
@@ -409,9 +455,12 @@ class Session:
 
     # -- compositor queries ------------------------------------------------
     def swaymsg(self, *args):
-        result = subprocess.run([swaymsg_binary(), *args], env=self.env(),
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=10)
+        try:
+            result = subprocess.run([swaymsg_binary(), *args], env=self.env(),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, timeout=10)
+        except subprocess.TimeoutExpired as error:
+            raise VirtualScreenError('SCREENSHOT_FAILED', 'Virtual compositor timed out') from error
         if result.returncode != 0:
             raise VirtualScreenError('SCREENSHOT_FAILED', "The virtual screen's compositor did not answer")
         return result.stdout.decode()
@@ -423,8 +472,14 @@ class Session:
             for key in ('nodes', 'floating_nodes'):
                 for child in node.get(key, []):
                     walk(child)
-            if node.get('pid', 0) > 0:
+            if (node.get('pid') or 0) > 0:
                 rect = node['rect']
+                # Sway's rect includes server-side borders on floating dialogs.
+                # window_rect is the AT-SPI client area, relative to rect.
+                client = node.get('window_rect')
+                if client and client['width'] > 0 and client['height'] > 0:
+                    rect = dict(x=rect['x'] + client['x'], y=rect['y'] + client['y'],
+                                width=client['width'], height=client['height'])
                 found.append(dict(pid=node['pid'],
                                   app=node.get('app_id') or node.get('window_properties', {}).get('class'),
                                   title=node.get('name'), x=rect['x'], y=rect['y'],
