@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { CuaConfig, installCua } from '@deepseek-ai/dsh-cua'
 import { COMMON_GUIDANCE, PLATFORM_INPUT_NOTES } from '@deepseek-ai/dsh-cua/guidance'
@@ -9,24 +10,16 @@ export const Config = CuaConfig
 const baseMethods = ['getCapabilities', 'listApps', 'findApps', 'getApp', 'listWindows', 'getState',
   'listActions', 'getActionSchema', 'performAction', 'invoke', 'click', 'setValue', 'screenshot']
 const inputMethods = ['mouseMove', 'toggleMouse', 'typeText', 'pressKey', 'sendKeyEvent']
-const notes = (methods) => `Linux: only ${methods.join(', ')} are available. Select a running AT-SPI app by id or PID.
-Use getAccessibilityTree on an app or window, then invoke a button, setValue on editable text,
-or perform an exact listed action without arguments. Prefer element IDs. Only plain single left clicks.
-With screenRecording true, getScreenshot() can capture a verified window. In opt-in portal mode,
-tell the user which exact window to select before capture; the portal cannot verify its PID, so images
-are read-only. Never retry a cancelled picker.
-Only use a point click on a fresh matching image. It invokes the AT-SPI element at that point once;
-it does not move the mouse and cannot activate a canvas or a SetFocus-only button.
-System input is opt-in per profile (DSH_CUA_INPUT=wayland) and needs compositor support. When enabled,
-pressKey/typeText send real keyboard events to the focused window and mouseMove/toggleMouse/click with
-useSystemInput send real pointer events; a compositor that ignores virtual devices hides them silently,
-so verify the effect on the following screenshot. typeText handles printable ASCII plus a few named keys.
-Re-read after changes. Trees are full, not diffs. Wayland may not expose global window positions.
-Two worlds are provided at once. Applications already running on the user's desktop are shared: observing and
-driving them affects the user. Installed applications listed as not running start inside a private virtual-screen
-session that the agent owns, so their windows, input and screenshots never touch the user's desktop. Application
-names carry (真机) or (虚拟屏) to identify the world. Prefer the private session for new work and the shared world
-only to take over an existing window. No foreground switching or clipboard paste. Do not fall back to desktop input.`
+const notes = (methods) => `Linux: only ${methods.join(', ')} are available. Select a running app by id or name from findApps.
+AT-SPI apps expose elements: read getAccessibilityTree, then use element ids. Visual apps (named with （…·视觉）)
+have no tree: read getState, take getScreenshot, and use coordinate clicks; element operations are refused.
+The virtual screen（虚拟屏）always accepts pointer and keyboard input because it cannot reach the user's desktop;
+the real desktop（真机）keyboard needs system input (DSH_CUA_INPUT=wayland), and only printable ASCII typeText works there.
+A coordinate click needs a fresh screenshot of the same window; the frame is consumed when the window moves or changes.
+Virtual-screen typeText accepts arbitrary Unicode. Re-read after changes; trees are full, not diffs.
+Two worlds exist: applications already running on the user's desktop are shared and observing them affects the user;
+installed applications start in a private virtual-screen session the agent owns. No foreground switching or clipboard paste.
+Load the dsh-cua-linux-doc skill for the full workflow.`
 
 // One private stream per Agent or permission query. NativeClient owns request
 // framing, deadlines, cancellation, cleanup and application handle lifetimes.
@@ -51,12 +44,23 @@ function createChannel({ subprocess }, config) {
 export function apply(ctx, config) {
   if (process.platform !== 'linux') throw new Error('cua-linux requires a Linux Host')
   const input = process.env.DSH_CUA_INPUT === 'wayland'
-  const methods = input ? [...baseMethods, ...inputMethods] : baseMethods
+  // The virtual screen's seat is always usable; only the real desktop needs the
+  // explicit system-input switch, which the helper enforces per world.
+  const methods = [...baseMethods, ...inputMethods]
+  const skillPath = fileURLToPath(new URL('./skills/dsh-cua-linux-doc.md', import.meta.url))
+  ctx.inject(['skills'], (ctx) => {
+    ctx.skills.register({
+      name: 'dsh-cua-linux-doc',
+      description: 'How to use this Linux CUA backend: AT-SPI elements, window screenshots, coordinate clicks for apps without an accessibility tree, the Agent-owned virtual screen, and typing. Load before driving Linux applications, especially ones named （…·视觉）.',
+      source: 'runtime', provider: 'cua-linux',
+      content: readFileSync(skillPath, 'utf8').trimEnd(),
+    })
+  })
   installCua(ctx, config, {
     helperPath: fileURLToPath(new URL('./bin/dsh-cua-atspi', import.meta.url)),
     createChannel, acceptsPidSelector: true,
     capabilities: { platform: 'linux', methods, appLevelAccessibility: true, systemInput: input,
-      keyboard: input ? ['app', 'window'] : [], browser: false, coordinateSpace: 'screenshot-pixels' },
+      keyboard: ['app', 'window'], browser: false, coordinateSpace: 'screenshot-pixels' },
     getGuidance: () => `${COMMON_GUIDANCE.replace(PLATFORM_INPUT_NOTES, '')}\n\n${notes(methods)}`,
     permissionParameters: (_method, permission) => ({ permission }),
   })

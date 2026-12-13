@@ -15,6 +15,7 @@ stdenvNoCC.mkDerivation {
     cp ${./package.json} "$out/package.json"
     cp ${./index.js} "$out/index.js"
     cp -r ${./locale} "$out/locale"
+    cp -r ${./skills} "$out/skills"
     ln -s ${provider} "$out/node_modules/@deepseek-ai/dsh-cua"
     ln -s ${helper}/bin/dsh-cua-atspi "$out/bin/dsh-cua-atspi"
     runHook postInstall

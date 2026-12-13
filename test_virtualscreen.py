@@ -75,7 +75,7 @@ class SessionPlacementTests(unittest.TestCase):
 
 class WorldRoutingTests(unittest.TestCase):
     def setUp(self):
-        self.desktop = Desktop(1)
+        self.desktop = Desktop(1, visual=False)
         self.enterContext(patch('helper.check_cancelled'))
 
     def test_virtual_world_starts_only_when_used(self):

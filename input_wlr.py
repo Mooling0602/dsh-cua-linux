@@ -13,7 +13,7 @@ import tempfile
 import time
 
 BUTTONS = {'left': 0x110, 'right': 0x111, 'middle': 0x112}
-EVDEV_KEY = {'enter': 28, 'escape': 1, 'tab': 15, 'backspace': 14, 'space': 57, 'delete': 111,
+EVDEV_KEY = {'enter': 28, 'return': 28, 'escape': 1, 'esc': 1, 'tab': 15, 'backspace': 14, 'space': 57, 'delete': 111,
              'insert': 110, 'home': 102, 'end': 107, 'pageup': 104, 'pagedown': 109,
              'arrowup': 103, 'arrowdown': 108, 'arrowleft': 105, 'arrowright': 106,
              'up': 103, 'down': 108, 'left': 105, 'right': 106, 'capslock': 58,
@@ -56,6 +56,54 @@ def keymap_text():
         return result.stdout
     except (OSError, subprocess.SubprocessError) as error:
         raise InputError('INPUT_FAILED', 'Cannot compile a keymap') from error
+
+
+# Printable ASCII has a keysym name; letters and digits name themselves.
+KEYSYM_NAMES = {
+    ' ': 'space', '!': 'exclam', '"': 'quotedbl', '#': 'numbersign', '$': 'dollar',
+    '%': 'percent', '&': 'ampersand', "'": 'apostrophe', '(': 'parenleft', ')': 'parenright',
+    '*': 'asterisk', '+': 'plus', ',': 'comma', '-': 'minus', '.': 'period', '/': 'slash',
+    ':': 'colon', ';': 'semicolon', '<': 'less', '=': 'equal', '>': 'greater', '?': 'question',
+    '@': 'at', '[': 'bracketleft', '\\': 'backslash', ']': 'bracketright', '^': 'asciicircum',
+    '_': 'underscore', '`': 'grave', '{': 'braceleft', '|': 'bar', '}': 'braceright',
+    '~': 'asciitilde', '\n': 'Return', '\r': 'Return', '\t': 'Tab',
+}
+# X11 modifier masks for the US keymap; values are shared across layouts.
+MOD_MASKS = {'shift': 1, 'control': 4, 'ctrl': 4, 'alt': 8, 'meta': 64, 'super': 64}
+
+
+def keysym_name(char):
+    """XKB keysym name for one character, including non-Latin text."""
+    if char in KEYSYM_NAMES:
+        return KEYSYM_NAMES[char]
+    code = ord(char)
+    if 0x20 <= code <= 0x7e:
+        return char
+    if 0xa0 <= code <= 0x10ffff:
+        # Unicode keysyms are 0x01000000 + codepoint and are named UXXXX.
+        return f'U{code:04x}'
+    raise InputError('INVALID_ARGUMENT', f'Unsupported text character: U+{code:04X}')
+
+
+def text_keymap(text):
+    """A one-key-per-character keymap, so any Unicode text can be typed."""
+    names = [keysym_name(char) for char in text]
+    lines = ['xkb_keymap {', 'xkb_keycodes "(unnamed)" {', 'minimum = 8;',
+             f'maximum = {len(names) + 8};']
+    lines.extend(f'<K{index}> = {index + 8};' for index in range(len(names)))
+    lines.extend(['};', 'xkb_types "(unnamed)" {};', 'xkb_compatibility "(unnamed)" {};',
+                  'xkb_symbols "(unnamed)" {'])
+    lines.extend(f'key <K{index}> {{[{name}]}};' for index, name in enumerate(names))
+    lines.extend(['};', '};'])
+    return ('\n'.join(lines) + '\n').encode() + b'\0'
+
+
+def modifier_mask(modifiers, shift=False):
+    mask = 1 if shift else 0
+    for name in modifiers:
+        if isinstance(name, str):
+            mask |= MOD_MASKS.get(name.lower(), 0)
+    return mask
 
 
 def available():
@@ -153,6 +201,17 @@ class VirtualInput:
         bottom = max(b[1] + b[3] for b in boxes)
         return left, top, right - left, bottom - top
 
+    def hold_seat(self):
+        """Create both devices so the seat advertises keyboard and pointer.
+
+        Wayland clients that ask for a missing capability abort the connection
+        (Chromium does), so a private screen needs a holder that lives as long
+        as the session, independent of whether the Agent may send input.
+        """
+        self._pointer_proxy()
+        self._keyboard_proxy()
+        self.display.roundtrip()
+
     def _require(self, interface):
         if interface not in self.globals:
             raise InputError('UNSUPPORTED_OPERATION',
@@ -179,19 +238,26 @@ class VirtualInput:
             name, version = self._require('zwp_virtual_keyboard_manager_v1')
             manager = self.registry.bind(name, self._keyboard_protocol.ZwpVirtualKeyboardManagerV1, min(version, 1))
             keyboard = manager.create_virtual_keyboard(self._seat_proxy())
-            # XKB_V1 is NUL-terminated; the size must include that byte.
-            data = keymap_text().rstrip(b'\0') + b'\0'
-            # The protocol transfers a file descriptor, not a buffer.
-            self._keymap_fd = os.memfd_create('dsh-cua-keymap', 0)
-            os.write(self._keymap_fd, data)
-            os.lseek(self._keymap_fd, 0, os.SEEK_SET)
-            keyboard.keymap(1, self._keymap_fd, len(data))
-            self.display.roundtrip()
+            self._set_keymap(keyboard, keymap_text())
             # Give the compositor a moment to apply the keymap; keys sent in
             # the same batch as the first keymap are dropped by some servers.
             time.sleep(0.15)
             self.keyboard = keyboard
         return self.keyboard
+
+    def _set_keymap(self, keyboard, data):
+        # XKB_V1 is NUL-terminated; the size must include that byte.
+        data = data.rstrip(b'\0') + b'\0'
+        # The protocol transfers a file descriptor, not a buffer.
+        fd = os.memfd_create('dsh-cua-keymap', 0)
+        try:
+            os.write(fd, data)
+            os.lseek(fd, 0, os.SEEK_SET)
+            keyboard.keymap(1, fd, len(data))
+            self.display.roundtrip()
+        finally:
+            os.close(fd)
+        time.sleep(0.05)
 
     def _time(self):
         return int(time.monotonic() * 1000) & 0xffffffff
@@ -235,49 +301,54 @@ class VirtualInput:
         keyboard = self._keyboard_proxy()
         # The protocol carries evdev-style codes (xkb keycode - 8).
         if shift:
-            keyboard.key(self._time(), SHIFT, 1)
+            keyboard.modifiers(1, 0, 0, 0)
         keyboard.key(self._time(), evdev, 1 if pressed else 0)
         if shift:
-            keyboard.key(self._time(), SHIFT, 0)
+            keyboard.modifiers(0, 0, 0, 0)
         self.display.flush()
 
     def type_text(self, text):
         if not text:
             return
-        if any(c not in CHARS for c in text):
-            raise InputError('INVALID_ARGUMENT', 'Only printable US-layout ASCII can be typed')
-        self._keyboard_proxy()
-        for char in text:
-            evdev, shift = CHARS[char]
-            self.key(evdev, True, shift)
-            time.sleep(0.01)
-            self.key(evdev, False, shift)
-            time.sleep(0.01)
+        names = [keysym_name(char) for char in text]
+        keyboard = self._keyboard_proxy()
+        # One keycode per character: no shift state and no IME are involved, so
+        # the same path types Latin, CJK and emoji alike.
+        self._set_keymap(keyboard, text_keymap(text))
+        try:
+            for index in range(len(names)):
+                keyboard.key(self._time(), index, 1)
+                self.display.flush()
+                time.sleep(0.01)
+                keyboard.key(self._time(), index, 0)
+                self.display.flush()
+                time.sleep(0.01)
+        finally:
+            # Named keys and modifier presses need the full layout back.
+            self._set_keymap(keyboard, keymap_text())
 
     def press(self, name, modifiers=()):
         key, shift = key_for(name)
         keyboard = self._keyboard_proxy()
-        held = [MODIFIERS[m.lower()] for m in modifiers if isinstance(m, str) and m.lower() in MODIFIERS]
-        if shift:
-            held.append(SHIFT)
-        for code in held:
-            keyboard.key(self._time(), code, 1)
+        mask = modifier_mask(modifiers, shift)
+        if mask:
+            keyboard.modifiers(mask, 0, 0, 0)
         keyboard.key(self._time(), key, 1)
         keyboard.key(self._time(), key, 0)
-        for code in reversed(held):
-            keyboard.key(self._time(), code, 0)
+        if mask:
+            keyboard.modifiers(0, 0, 0, 0)
         self.display.flush()
 
     def key_event(self, name, pressed, modifiers=()):
         """Press or release one key without the matching opposite event."""
         key, shift = key_for(name)
         keyboard = self._keyboard_proxy()
-        held = [MODIFIERS[m.lower()] for m in modifiers if isinstance(m, str) and m.lower() in MODIFIERS]
-        if shift:
-            held.append(SHIFT)
-        for code in held:
-            keyboard.key(self._time(), code, 1 if pressed else 0)
+        mask = modifier_mask(modifiers, shift)
+        if pressed and mask:
+            keyboard.modifiers(mask, 0, 0, 0)
         keyboard.key(self._time(), key, 1 if pressed else 0)
+        if not pressed and mask:
+            keyboard.modifiers(0, 0, 0, 0)
         self.display.flush()
 
     def close(self):

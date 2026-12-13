@@ -41,6 +41,31 @@ def resolve(pid, title, size, session=None):
     return placement(pid, title, size, session)[0]
 
 
+def windows(session=None):
+    """Compositor windows with a trusted PID, for apps without AT-SPI.
+
+    The virtual screen already lists its own windows; the shared desktop needs
+    the optional adapter because ext-foreign-toplevel-list publishes no PID.
+    """
+    if session is not None:
+        return session.windows()
+    command = umbriel_command()
+    if not command:
+        raise Refusal('UNSUPPORTED_OPERATION', 'No trusted window list provider')
+    try:
+        result = subprocess.run([command, 'windows', '--json'], check=True, timeout=2,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        rows = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise Refusal('SCREENSHOT_FAILED', 'Cannot read the window list') from error
+    return [dict(id=row.get('id'), pid=row.get('pid'), app=row.get('app_id') or row.get('app'),
+                 title=row.get('title') or '', x=row.get('x', 0), y=row.get('y', 0),
+                 width=row.get('w', 0), height=row.get('h', 0),
+                 visible=row.get('visible', True), minimized=row.get('minimized', False),
+                 xwayland=row.get('xwayland', False))
+            for row in rows if row.get('pid')]
+
+
 def placement(pid, title, size, session=None):
     """Trusted identifier and compositor placement of one unique window."""
     if session is not None:

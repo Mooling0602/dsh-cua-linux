@@ -224,6 +224,7 @@ class Session:
         self.a11y = None
         self.atspi_address = None
         self.apps = []
+        self.seat = None
         self._log = tempfile.TemporaryFile()
 
     # -- lifecycle ---------------------------------------------------------
@@ -270,11 +271,35 @@ class Session:
                 self.display = sockets[-1]
                 self._wait_ready()
                 self._start_accessibility()
+                self._hold_seat()
                 return self
             if self.sway.poll() is not None:
                 raise VirtualScreenError('SCREENSHOT_FAILED', "The virtual screen's compositor exited during startup")
             time.sleep(0.05)
         raise VirtualScreenError('SCREENSHOT_FAILED', "The virtual screen's compositor did not start")
+
+    def _hold_seat(self):
+        """Keep a keyboard and pointer on the seat for the session's lifetime.
+
+        Chromium-family applications abort when a seat cannot provide either
+        capability, and the Agent may never enable input in this session, so
+        the session itself holds both devices instead of waiting for a click.
+        """
+        saved = {key: os.environ.get(key) for key in ('WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR')}
+        os.environ.update(WAYLAND_DISPLAY=self.display, XDG_RUNTIME_DIR=self.runtime)
+        try:
+            import input_wlr
+            self.seat = input_wlr.VirtualInput()
+            self.seat.hold_seat()
+        except Exception:
+            # A screen without input devices stays usable for accessible apps.
+            self.seat = None
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
     def _start_bus(self):
         daemon = _find('dbus-daemon', [])
@@ -346,6 +371,12 @@ class Session:
         raise VirtualScreenError('SCREENSHOT_FAILED', "The virtual screen's compositor never answered")
 
     def close(self):
+        if self.seat is not None:
+            try:
+                self.seat.close()
+            except Exception:
+                pass
+            self.seat = None
         for app in self.apps:
             if app.poll() is None:
                 app.terminate()
@@ -395,7 +426,7 @@ class Session:
                 found.append(dict(pid=node['pid'],
                                   app=node.get('app_id') or node.get('window_properties', {}).get('class'),
                                   title=node.get('name'), x=rect['x'], y=rect['y'],
-                                  width=rect['width'], height=rect['height']))
+                                  width=rect['width'], height=rect['height'], id=node.get('id')))
 
         walk(json.loads(self.swaymsg('-t', 'get_tree')))
         return found
@@ -424,4 +455,3 @@ class Session:
     def logs(self):
         self._log.seek(0)
         return self._log.read().decode(errors='replace')[-3000:]
-

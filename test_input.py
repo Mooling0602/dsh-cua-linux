@@ -35,10 +35,28 @@ class KeymapTest(unittest.TestCase):
             with self.assertRaises(input_wlr.InputError):
                 input_wlr.key_for(name)
 
-    def test_type_text_rejects_non_ascii_before_sending(self):
-        channel = input_wlr.VirtualInput.__new__(input_wlr.VirtualInput)
+    def test_text_keymap_gives_each_character_its_own_keycode(self):
+        keymap = input_wlr.text_keymap('你好a').decode()
+        self.assertIn('maximum = 11;', keymap)
+        self.assertIn('key <K0> {[U4f60]};', keymap)
+        self.assertIn('key <K1> {[U597d]};', keymap)
+        self.assertIn('key <K2> {[a]};', keymap)
+        self.assertEqual(keymap.count('key <K'), 3)
+
+    def test_keysym_names_cover_ascii_and_unicode(self):
+        self.assertEqual(input_wlr.keysym_name('A'), 'A')
+        self.assertEqual(input_wlr.keysym_name('!'), 'exclam')
+        self.assertEqual(input_wlr.keysym_name(' '), 'space')
+        self.assertEqual(input_wlr.keysym_name('\n'), 'Return')
+        self.assertEqual(input_wlr.keysym_name('你'), 'U4f60')
         with self.assertRaises(input_wlr.InputError):
-            channel.type_text('你好')
+            input_wlr.keysym_name('\x01')
+
+    def test_modifier_mask_matches_x11_bits(self):
+        self.assertEqual(input_wlr.modifier_mask(['control']), 4)
+        self.assertEqual(input_wlr.modifier_mask(['shift']), 1)
+        self.assertEqual(input_wlr.modifier_mask(['ctrl', 'alt'], shift=True), 13)
+        self.assertEqual(input_wlr.modifier_mask(['unknown']), 0)
 
 
 class LayoutTest(unittest.TestCase):

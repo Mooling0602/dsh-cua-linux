@@ -241,10 +241,11 @@ class World:
 
 
 class Desktop:
-    def __init__(self, timeout, capture_timeout=25, limit=16 * 1024 * 1024):
+    def __init__(self, timeout, capture_timeout=25, limit=16 * 1024 * 1024, visual=True):
         self.timeout = timeout
         self.capture_timeout = capture_timeout
         self.image_limit = max(0, limit - 1024) * 3 // 4
+        self.visual_discovery = visual
         self.frames = {}
         self.apps = {}
         self.snapshots = {}
@@ -383,21 +384,64 @@ class Desktop:
                 continue  # disconnected, or no verifiable executable
             yield dict(id=key, identity=key, name=name, isRunning=True, pid=pid), ref, exe, world
 
+    def visual_windows(self, world):
+        """Compositor windows of one world; never boots the virtual screen."""
+        if world.virtual and world.session is None:
+            return []
+        try:
+            return toplevel.windows(world.session if world.virtual else None)
+        except (Refusal, virtualscreen.VirtualScreenError):
+            return []
+
+    def visual_entry(self, world, pid, rows):
+        """One window-backed application row and the data its handle needs."""
+        main = max(rows, key=lambda row: row['width'] * row['height'])
+        base = (main.get('title') or main.get('app') or str(pid)).strip()
+        label = naming.world_name(base, f'{world.display_name}·视觉')
+        key = digest('linux-visual', world.label, pid, main.get('app'))
+        row = dict(id=key, identity=None, name=label, isRunning=True, pid=pid)
+        description = dict(world=world, pid=pid, app=main.get('app'), name=label, key=key, base=base)
+        return row, description
+
+    def visual_rows(self, atspi):
+        """Discover windows whose processes expose no AT-SPI root."""
+        if not self.visual_discovery:
+            return []
+        known = {}
+        for row, _, _, world in atspi:
+            known.setdefault(world.label, set()).add(row['pid'])
+        found = []
+        for world in self.world_list():
+            if world.virtual and world.session is None:
+                continue
+            windows = self.visual_windows(world)
+            hidden = known.get(world.label, set())
+            for pid in sorted({row['pid'] for row in windows if row['pid'] not in hidden}):
+                rows = [row for row in windows if row['pid'] == pid]
+                found.append(self.visual_entry(world, pid, rows))
+        return found
+
     def discovery(self, method, params):
         query = params.get('query') or ''
         if query.isspace():
             raise Refusal('INVALID_QUERY', 'Enter a non-blank application query')
+        atspi = list(self.discover())
+        visual = self.visual_rows(atspi)
         if method != 'getApp':
             matches = []
-            for row, _, _, world in self.discover():
+            for row, _, _, world in atspi:
                 if query.casefold() in row['name'].casefold():
                     # Naming the world is the only honest way for the agent to
                     # know whether a click can reach the user's own screen.
                     label = naming.world_name(row['name'], world.display_name)
                     matches.append(dict(row, name=label, displayName=label))
+            for row, _ in visual:
+                if query.casefold() in row['name'].casefold():
+                    matches.append(dict(row, displayName=row['name']))
             virtual = self.worlds.get('virtual')
             if virtual is not None:
-                running = {row['name'].casefold() for row, _, _, _ in self.discover()}
+                running = {row['name'].casefold() for row, _, _, _ in atspi}
+                running |= {description['base'].casefold() for _, description in visual}
                 for entry in virtualscreen.desktop_entries().values():
                     if (query.casefold() in entry['name'].casefold()
                             and entry['name'].casefold() not in running):
@@ -409,18 +453,34 @@ class Desktop:
                 raise Refusal('TOO_MANY_MATCHES', 'Use a more specific application query')
             return matches
         selector = params['selector']
-        matches = [(row, ref, exe, world) for row, ref, exe, world in self.discover()
+        matches = [dict(row=row, ref=ref, exe=exe, world=world) for row, ref, exe, world in atspi
                    if selector in (row['id'], str(row['pid']), row['name'])]
+        matches += [dict(row=row, visual=description, world=description['world'])
+                    for row, description in visual
+                    if selector in (row['id'], str(row['pid']), row['name'])]
         if not matches and self.worlds.get('virtual') is not None:
             launched = self.launch_in_session(selector)
             if launched is not None:
                 matches = [launched]
         if len(matches) != 1:
             raise Refusal('APP_NOT_FOUND' if not matches else 'AMBIGUOUS_APP', 'Select one running app by id')
-        row, ref, exe, world = matches[0]
+        match = matches[0]
+        row, world = match['row'], match['world']
         self.scope(world)
         handle = secrets.token_hex(16)
-        self.apps[handle] = (ref, row['id'], row['name'], world)
+        if 'visual' in match:
+            description = match['visual']
+            self.apps[handle] = dict(kind='visual', world=world, pid=description['pid'],
+                                     app=description['app'], name=row['name'],
+                                     base=description['base'], key=row['id'])
+            try:
+                exe = os.readlink(f"/proc/{description['pid']}/exe")
+            except OSError:
+                exe = ''
+        else:
+            self.apps[handle] = dict(kind='atspi', ref=match['ref'], key=row['id'],
+                                     name=row['name'], world=world)
+            exe = match['exe']
         result = dict(appHandle=handle, name=row['name'], running=True,
                       authorization=dict(id=row['id'], name=row['name'], executablePath=exe, persistable=False))
         if icon := icon_for(exe):
@@ -433,10 +493,13 @@ class Desktop:
         if world is None:
             return None
         entries = [entry for entry in virtualscreen.desktop_entries().values()
-                   if selector in (entry['id'], entry['name'], entry['id'] + '.desktop')]
+                   if selector in (entry['id'], entry['name'], entry['id'] + '.desktop',
+                                   naming.world_name(entry['name'], world.display_name))]
         if len(entries) != 1:
             return None
         known = {row['id'] for row, _, _, _ in self.discover_world(world)}
+        known_pids = {row['pid'] for row, _, _, _ in self.discover_world(world)}
+        known_pids |= {row['pid'] for row in self.visual_windows(world)}
         try:
             world.start().launch_entry(entries[0])
         except OSError as error:
@@ -446,7 +509,12 @@ class Desktop:
         while time.monotonic() < deadline:
             for row, ref, exe, found in self.discover_world(world):
                 if row['id'] not in known:
-                    return row, ref, exe, found
+                    return dict(row=row, ref=ref, exe=exe, world=found)
+            windows = self.visual_windows(world)
+            for pid in sorted({row['pid'] for row in windows if row['pid'] not in known_pids}):
+                rows = [row for row in windows if row['pid'] == pid]
+                row, description = self.visual_entry(world, pid, rows)
+                return dict(row=row, visual=description, world=world)
             time.sleep(0.2)
         return None
 
@@ -532,6 +600,140 @@ class Desktop:
         self.snapshots[handle] = snapshot, wid, nodes
         return dict(appHandle=handle, windowId=wid, snapshotId=snapshot, tree='\n'.join(lines),
                     windows=[row for _, row in windows.values()], truncated=truncated, hasUnreadableElements=unreadable)
+
+    # -- window-backed applications without AT-SPI -------------------------
+    def visual_window_rows(self, entry):
+        """Contract rows and compositor data for one visual handle."""
+        world = entry['world']
+        rows = {}
+        for raw in self.visual_windows(world):
+            if raw['pid'] != entry['pid']:
+                continue
+            stable = raw.get('id') or [raw.get('title'), raw['x'], raw['y'], raw['width'], raw['height']]
+            wid = digest('linux-visual-window', world.label, entry['pid'], stable)
+            rows[wid] = (dict(windowId=wid, appName=entry['name'], title=raw.get('title') or '',
+                              bounds=dict(x=raw['x'], y=raw['y'], width=raw['width'], height=raw['height']),
+                              isOnScreen=bool(raw.get('visible', True)) and not raw.get('minimized', False),
+                              onCurrentSpace=None), raw)
+        return rows
+
+    def visual_capture(self, entry, raw):
+        world = entry['world']
+        size = (raw['width'], raw['height'])
+        if world.virtual:
+            identifier = f"virtual:{raw['x']},{raw['y']} {raw['width']}x{raw['height']}"
+            return portal.validate_image(world.session.capture(identifier, self.capture_timeout), size)
+        return toplevel.capture(raw['id'], size, self.capture_timeout, self.image_limit, check_cancelled)
+
+    def visual_tree(self, entry):
+        return (f'window {json.dumps(entry["base"], ensure_ascii=False)} — no accessibility tree; '
+                'use getScreenshot and coordinate clicks')
+
+    def visual_seat(self, world):
+        if world.virtual:
+            session = world.start()
+            if session.seat is None:
+                raise Refusal('UNSUPPORTED_OPERATION', 'The virtual screen has no input seat')
+            return session.seat
+        return self.virtual_input()
+
+    def visual_frame(self, params, entry, rows):
+        """The captured window a point operation may use."""
+        world = entry['world']
+        frame = self.frames.get(params['appHandle'])
+        wid = params.get('windowId') or (frame[0] if frame else None)
+        if wid is None:
+            if len(rows) != 1:
+                raise Refusal('SCREENSHOT_REQUIRED', 'Capture one window first')
+            wid = next(iter(rows))
+        if wid not in rows:
+            raise Refusal('WINDOW_NOT_FOUND', 'Refresh the selected application windows')
+        contract, raw = rows[wid]
+        if not world.virtual and not input_enabled():
+            raise Refusal('UNSUPPORTED_OPERATION', 'System input is not enabled for this session')
+        if frame is None or frame[0] != wid or frame[1] != raw.get('id') or frame[2] != raw:
+            raise Refusal('SCREENSHOT_REQUIRED', 'Point input requires a fresh verified frame')
+        return wid, contract, raw
+
+    def visual_point(self, params, entry, rows):
+        wid, contract, raw = self.visual_frame(params, entry, rows)
+        bounds = contract['bounds']
+        x, y = float(params['x']), float(params['y'])
+        if params.get('relative'):
+            x, y = x * bounds['width'], y * bounds['height']
+        if not (0 <= x <= bounds['width'] and 0 <= y <= bounds['height']):
+            raise Refusal('INVALID_ARGUMENT', 'Point outside the window')
+        seat = self.visual_seat(entry['world'])
+        left, top, width, height = seat.layout()
+        if width <= 0 or height <= 0:
+            raise Refusal('UNSUPPORTED_OPERATION', 'Unknown layout size for pointer input')
+        absolute = (raw['x'] + x, raw['y'] + y)
+        seat.move_fraction((absolute[0] - left) / width, (absolute[1] - top) / height)
+        if not entry['world'].virtual and self.annotations.available:
+            self.annotations.pointer(absolute[0], absolute[1], 'move')
+        return wid, absolute, seat
+
+    def visual_operation(self, method, params, entry):
+        handle = params['appHandle']
+        rows = self.visual_window_rows(entry)
+        if method == 'listWindows':
+            return [contract for contract, _ in rows.values()]
+        if method == 'getState':
+            wid = params.get('windowId')
+            if wid is not None and wid not in rows:
+                raise Refusal('WINDOW_NOT_FOUND', 'Refresh the window list')
+            snapshot = secrets.token_hex(16)
+            self.snapshots[handle] = snapshot, wid, {}
+            return dict(appHandle=handle, windowId=wid, snapshotId=snapshot, tree=self.visual_tree(entry),
+                        windows=[contract for contract, _ in rows.values()], truncated=False)
+        if method == 'screenshot':
+            wid = params.get('windowId')
+            if wid is None:
+                if len(rows) != 1:
+                    raise Refusal('WINDOW_NOT_FOUND', 'Capture one window at a time')
+                wid = next(iter(rows))
+            if wid not in rows:
+                raise Refusal('WINDOW_NOT_FOUND', 'Refresh the selected application windows')
+            contract, raw = rows[wid]
+            png, w, h = self.visual_capture(entry, raw)
+            again = self.visual_window_rows(entry).get(wid)
+            if again is None or again[1] != raw:
+                raise Refusal('WINDOW_CHANGED', 'Window replaced during capture')
+            self.frames[handle] = (wid, again[1].get('id'), dict(again[1]))
+            return dict(mimeType='image/png', data=base64.b64encode(png).decode('ascii'),
+                        pixelWidth=w, pixelHeight=h, bounds=contract['bounds'], windowId=wid,
+                        coordinateSpace='window-points')
+        if method == 'mouseMove':
+            self.visual_point(params, entry, rows)
+            return dict(dispatched=True, hoverRoute='system-pointer', systemPointerMoved=True)
+        if method == 'click':
+            _, _, seat = self.visual_point(params, entry, rows)
+            button = params.get('mouseButton', 'left')
+            count = params.get('clickCount', 1)
+            hold = params.get('holdMs', 20) / 1000
+            for _ in range(count):
+                seat.button(button, True)
+                time.sleep(hold)
+                seat.button(button, False)
+                time.sleep(0.03)
+            return dict(dispatched=True)
+        if method in ('typeText', 'pressKey', 'sendKeyEvent', 'toggleMouse'):
+            if not entry['world'].virtual and not input_enabled():
+                raise Refusal('UNSUPPORTED_OPERATION', 'System input is not enabled for this session')
+            seat = self.visual_seat(entry['world'])
+            if method == 'typeText':
+                seat.type_text(params['text'])
+            elif method == 'pressKey':
+                seat.press(params['key'], params.get('modifiers') or ())
+            elif method == 'sendKeyEvent':
+                seat.key_event(params['key'], params['direction'] == 'down', params.get('modifiers') or ())
+            else:
+                seat.button(params['mouseButton'], params['direction'] == 'down')
+            return dict(dispatched=True)
+        if method == 'paste':
+            raise Refusal('UNSUPPORTED_OPERATION', 'Clipboard paste is unavailable; use typeText instead')
+        raise Refusal('UNSUPPORTED_OPERATION',
+                      'This window has no accessibility tree; use getScreenshot and coordinate clicks')
 
     def act(self, method, params, root):
         snapshot, wid, nodes = self.snapshots.get(params['appHandle'], (None, None, {}))
@@ -666,7 +868,10 @@ class Desktop:
         return self.dispatch('click', params, target, role)
 
     def virtual_input(self):
-        if not input_enabled():
+        # The virtual screen is the Agent's own seat: driving it cannot move the
+        # user's pointer or take the user's focus, so it does not need the
+        # shared desktop's explicit system-input switch.
+        if not input_enabled() and not self.active.virtual:
             raise Refusal('UNSUPPORTED_OPERATION', 'System input is not enabled for this session')
         world = self.active
         device = self.inputs.get(world.label)
@@ -793,16 +998,23 @@ class Desktop:
             return dict(type='object', properties=dict(argument={'not': {}}), required=[], additionalProperties=False)
         if method not in ACTIONS | {'getState', 'listWindows', 'screenshot'} | INPUT:
             raise Refusal('UNSUPPORTED_OPERATION', 'Only advertised Linux operations are available')
+        handle = params.get('appHandle')
+        if handle not in self.apps:
+            raise Refusal('APP_ACCESS_REQUIRED', 'Select the application first')
+        entry = self.apps[handle]
+        if isinstance(entry, dict) and entry.get('kind') == 'visual':
+            self.scope(entry['world'])
+            return self.visual_operation(method, params, entry)
         system = bool(params.get('useSystemInput'))
         if method not in INPUT and not (method == 'click' and system) and (
                 system or (method == 'click' and (params.get('modifiers') or params.get('holdMs')
                                                   or params.get('clickCount', 1) != 1
                                                   or params.get('mouseButton', 'left') != 'left'))):
             raise Refusal('UNSUPPORTED_OPERATION', 'Use system input for modifiers, hold and repeated clicks')
-        handle = params.get('appHandle')
-        if handle not in self.apps:
-            raise Refusal('APP_ACCESS_REQUIRED', 'Select the application first')
-        root, key, name, world = self.apps[handle]
+        if isinstance(entry, dict):
+            root, key, name, world = entry['ref'], entry['key'], entry['name'], entry['world']
+        else:
+            root, key, name, world = entry
         self.scope(world)
         pid, _, actual = self.identity(root)
         if actual != key:
@@ -844,6 +1056,8 @@ def main():
             try:
                 reply['result'] = desktop.request(frame['method'], frame['params'])
             except Refusal as error:
+                reply['error'] = dict(code=error.code, message=str(error))
+            except input_wlr.InputError as error:
                 reply['error'] = dict(code=error.code, message=str(error))
             except (dbus.DBusException, OSError, ValueError, TypeError, OverflowError):
                 reply['error'] = dict(code='ACCESSIBILITY_ERROR', message='Check AT-SPI availability and refresh the application')

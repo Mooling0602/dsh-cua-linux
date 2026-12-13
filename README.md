@@ -28,10 +28,20 @@ connection invalidates all handles and snapshots. Discovery and status checks
 retry once on a fresh bus. Select the app again before reading or acting on it;
 the helper never replays an input request after losing its connection.
 
+Applications with no AT-SPI application object (custom toolkits such as
+WeChat, Electron shells, games) are discovered from the compositor's window
+list instead. Their handles are window-level: `listWindows`, `getState`,
+`screenshot` and coordinate `click` work, while element operations are refused
+with `UNSUPPORTED_OPERATION`. They are named with `（真机·视觉）` or
+`（虚拟屏·视觉）`; a screenshot is required before each point operation, and the
+frame is invalidated when the window moves, resizes or is replaced.
+
 Supported: `getCapabilities`, `permissionStatus`, `listApps`, `findApps`,
 `getApp`, `listWindows`, `getState`, `listActions`, `getActionSchema`,
-`performAction`, `invoke`, `click` (single plain left), `setValue` (editable
-text only), `screenshot` on supported desktops and `applicationIcons`.
+`performAction`, `invoke`, `click` (element or coordinate), `setValue`
+(editable text only), `screenshot` on supported desktops, `typeText`,
+`pressKey`, `sendKeyEvent`, `mouseMove`, `toggleMouse` and
+`applicationIcons`.
 
 ## Two worlds: the shared desktop and a virtual screen
 
@@ -67,6 +77,10 @@ compositor, session bus and accessibility bus are chosen at runtime:
 
 Input inside the virtual screen uses the wlroots virtual pointer and keyboard
 protocols, never `uinput`, because that would attach to the user's kernel seat.
+The session holds a keyboard and pointer for its whole lifetime: Chromium-family
+applications abort their Wayland connection when a seat cannot hand out both,
+and the Agent may never have enabled input at all. This also means virtual-screen
+typing and pointing do not need `DSH_CUA_INPUT`; only the shared desktop does.
 The shared desktop keeps the `uinput`-first device from the section below. Set
 `DSH_CUA_VIRTUAL_SCREEN_SIZE` (default `1280x720`) to change the virtual
 screen's size.
@@ -161,10 +175,13 @@ for unresolved executables. Artwork is presentation, never proof of identity.
 
 ## System input (opt-in)
 
-Keyboard and pointer injection is **off unless the session sets
-`DSH_CUA_INPUT`** to something other than `0`/`off`. Only then does the
-provider advertise `systemInput` and `keyboard`, and only then does
-`permissionStatus` report `systemInput: true`.
+Keyboard and pointer injection on the **shared desktop** is off unless the
+session sets `DSH_CUA_INPUT` to something other than `0`/`off`. Only then does
+`permissionStatus` report `systemInput: true`. The virtual screen is separate:
+its own seat is always usable, so `typeText` and `pressKey` there never need
+that switch. The provider always advertises `keyboard`, because the virtual
+screen can receive keystrokes; on the shared desktop the helper refuses them
+with `UNSUPPORTED_OPERATION` until input is enabled.
 
 Two backends exist, chosen at runtime:
 
@@ -190,7 +207,10 @@ provider still requires an approved application handle for every operation,
 and `click` with `useSystemInput` still requires a fresh verified frame.
 
 `typeText` and `paste` are keyboard-only (paste is unsupported: no clipboard
-bridge), so they need `appHandle`. `pressKey` and `sendKeyEvent` accept
+bridge), so they need `appHandle`. In the virtual screen `typeText` accepts
+arbitrary Unicode by uploading a one-key-per-character keymap; on the shared
+desktop it is limited to printable US-ASCII and other text needs the
+application's own paste UI. `pressKey` and `sendKeyEvent` accept
 printable US-ASCII characters, `Enter`, `Tab`, `Escape`, `Backspace`,
 `Delete`, `Insert`, `Space`, `Home`, `End`, `PageUp`, `PageDown`, the four
 `Arrow*` keys, `F1`–`F12`, and `Shift`/`Control`/`Alt`/`Meta` as modifiers.

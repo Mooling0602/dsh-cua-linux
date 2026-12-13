@@ -13,7 +13,7 @@ def error(name):
 
 class TransportTests(unittest.TestCase):
     def setUp(self):
-        self.desktop = Desktop(1)
+        self.desktop = Desktop(1, visual=False)
         self.old = self.desktop.bus = Mock()
         self.old.call_blocking.side_effect = error('Disconnected')
         self.desktop.apps['old'] = (REGISTRY, 'id', 'app', self.desktop.worlds['real'])
@@ -74,7 +74,7 @@ class TransportTests(unittest.TestCase):
 
 class ActionTests(unittest.TestCase):
     def setUp(self):
-        self.desktop = Desktop(1)
+        self.desktop = Desktop(1, visual=False)
         self.desktop.name = Mock(return_value='test')
         self.desktop.call = Mock(side_effect=self.call)
         self.bulk = ['', '']
