@@ -41,7 +41,7 @@ Use the `id` returned by `findApps`, not a title or a translated label. The desk
 
 The native helper and preview share [localized labels](src/python/cua_linux/labels.json). They use the process locale (`LC_ALL`, then `LC_MESSAGES`, then `LANG`) and fall back to English. The Host's plugin metadata is translated separately in [locale](locale/). Neither display text nor punctuation is part of the application ID.
 
-The [Linux skill](skills/dsh-cua-linux-doc.md) describes the object API. The helper also serves `permissionStatus` and `applicationIcons`. Use `getCapabilities` for the current method list. Availability flags do not prove that a particular window supports capture or that system input is approved.
+The [Linux skill](skills/dsh-computer-use-linux.md) describes the object API. The helper also serves `permissionStatus` and `applicationIcons`. Use `getCapabilities` for the current method list. Availability flags do not prove that a particular window supports capture or that system input is approved.
 
 ## Desktop sessions
 
@@ -118,7 +118,7 @@ src/python/cua_linux/
   session/                           headless virtual screen
   ui/                                indicator, preview and layer-shell overlay
   protocols/                         generated pywayland protocol bindings
-skills/                              the dsh-cua-linux-doc skill
+skills/                              the dsh-computer-use-linux skill
 tests/                               Python unit tests and opt-in JS tests
 helper.nix, default.nix              Nix wrapper and Host package assembly
 pyproject.toml                       standard Python package metadata

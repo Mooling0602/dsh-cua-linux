@@ -1,4 +1,4 @@
-# Linux desktop control (dsh-cua-linux)
+# Linux desktop control (dsh-computer-use-linux)
 
 Check `cua.getCapabilities()` before acting. Application names are localized. Use the returned IDs for selection and inspect the selected window to determine which actions are available.
 
