@@ -287,7 +287,7 @@ dependency links:
 
 ```nix
 pkgs.callPackage ./default.nix {
-  provider = "${dshRoot}/packages/experimental/cua";
+  provider = cuaShared;
 }
 ```
 
@@ -305,10 +305,7 @@ and insert the following entry alongside the other platform providers:
     screenshotTimeoutMs: 30000
 ```
 
-The Linux provider imports `@deepseek-ai/dsh-cua` from its own `node_modules`.
-Make that link, and the bundle's, point at the same directory: `CuaAccess`
-must be a single module instance, and a Desktop build that patches the
-permission union has to patch the copy both sides resolve to.
+`cuaShared` must be a writable copy of `packages/experimental/cua` patched once with [compat/apply.mjs](compat/apply.mjs) during packaging. Link both the Linux provider and the Desktop bundle to that same patched package so they share one `CuaAccess` instance. See the [compatibility guide](docs/compatibility.md) for the patch command and offline test.
 
 `pyproject.toml` also installs the helper as a normal Python package with a
 `dsh-cua-atspi` console script. A non-Nix launcher still has to provide the

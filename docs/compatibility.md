@@ -12,6 +12,16 @@
 6. **Module identity matters.** `installCua` and `CuaAccess` must come from one `@deepseek-ai/dsh-cua` module instance. The packaging patch builds a writable Desktop-only copy, patches it, and symlinks both the bundle and the Linux provider to that copy. A separately installed plugin can resolve a second copy, producing two `CuaAccess` services or losing the permission patch.
 7. **The `windowCapture` hint is packaging-local.** `dshLinux.windowCapture` is read by `desktop-cua-linux.mjs` to choose the bundle description and screenshot timeout. Upstream does not interpret this field.
 
+## Shared CUA compatibility on DSH 0.3.0-rc.1
+
+Use Node 24 to run `node compat/apply.mjs /absolute/path/to/writable/dsh-cua` once on a fresh Desktop-only copy, before linking the provider and UI. Keep the original `node_modules` link. This replaces the old packaging-side permission patch; do not apply both. In Nix, pass the whole `compat` directory into the store so the entry point can import its sibling modules.
+
+`compat/permissions.mjs` adds Linux permission results to the Host and Remote schemas and the translated status card to the Client. `compat/type-text.mjs` enables explicit system input for typing. Both edit the same Host module. The entry point checks the package version, patch sites and JavaScript syntax before writing any changes. Review both patches when updating DSH and retire each when upstream provides equivalent support.
+
+Run `node --expose-internals tests/compat.mjs /absolute/path/to/writable/dsh-cua` on the patched copy to check `CuaAccess.systemStatus()` and system-input approvals using a mock native channel, without a desktop session.
+
+The stock object API ignores a second argument to `typeText`, and the Host rejects the field even in `SystemInputRequest`. The patch adds the optional flag to the same path as `pressKey`, not to the default request schema. It does not grant access, change the system-input preference or bypass approval. `typeText(text)` remains the virtual-screen form. The real desktop requires `typeText(text, { useSystemInput: true })` on every call.
+
 ## What the packaging patch currently does
 
 - Copies `@deepseek-ai/dsh-cua` into a writable Desktop-only tree, extends its host and Remote Zod unions with the Linux permission shape, and adds a Linux status card and translations to the Client bundle.

@@ -14,7 +14,7 @@ const notes = (methods) => `Linux: only ${methods.join(', ')} are available. Sel
 AT-SPI apps expose elements: read getAccessibilityTree, then use element ids. Visual apps (named with （…·视觉）)
 have no tree: read getState, take getScreenshot, and use coordinate clicks; element operations are refused.
 The virtual screen（虚拟屏）always accepts pointer and keyboard input because it cannot reach the user's desktop;
-the real desktop（真机）input requires enabling "Allow requests to use the system mouse and keyboard" in the Computer use settings, and only printable ASCII typeText works there.
+the real desktop（真机）requires enabling "Allow requests to use the system mouse and keyboard" in Computer use settings. For real-desktop typing use typeText(text, { useSystemInput: true }) with printable ASCII only; omit the option on the virtual screen.
 A coordinate click needs a fresh screenshot of the same window; the frame is consumed when the window moves or changes.
 Virtual-screen typeText accepts arbitrary Unicode. Re-read after changes; trees are full, not diffs.
 Two worlds exist: applications already running on the user's desktop are shared and observing them affects the user;

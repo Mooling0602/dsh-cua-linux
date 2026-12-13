@@ -112,6 +112,17 @@ class VisualApplicationTests(TestCase):
             self.desktop.request('listActions', {'appHandle': handle, 'snapshotId': 'x', 'elementId': 'e1'})
         self.assertEqual(caught.exception.code, 'UNSUPPORTED_OPERATION')
 
+    def test_real_typing_requires_explicit_system_input_each_time(self):
+        handle, _ = self.app()
+        params = dict(appHandle=handle, text='about:blank')
+        with patch.object(self.desktop, 'visual_seat') as seat:
+            self.desktop.request('typeText', dict(params, useSystemInput=True))
+            for options in ({}, {'useSystemInput': False}, {'useSystemInput': 'true'}):
+                with self.assertRaises(Refusal) as caught:
+                    self.desktop.request('typeText', dict(params, **options))
+                self.assertEqual(caught.exception.code, 'UNSUPPORTED_OPERATION')
+            seat.return_value.type_text.assert_called_once_with('about:blank')
+
     def test_point_input_needs_a_fresh_frame(self):
         handle, _ = self.app()
         windows = self.desktop.request('listWindows', {'appHandle': handle})
