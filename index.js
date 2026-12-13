@@ -14,7 +14,7 @@ const notes = (methods) => `Linux: only ${methods.join(', ')} are available. Sel
 AT-SPI apps expose elements: read getAccessibilityTree, then use element ids. Visual apps (named with （…·视觉）)
 have no tree: read getState, take getScreenshot, and use coordinate clicks; element operations are refused.
 The virtual screen（虚拟屏）always accepts pointer and keyboard input because it cannot reach the user's desktop;
-the real desktop（真机）keyboard needs system input (DSH_CUA_INPUT=wayland), and only printable ASCII typeText works there.
+the real desktop（真机）input requires enabling "Allow requests to use the system mouse and keyboard" in the Computer use settings, and only printable ASCII typeText works there.
 A coordinate click needs a fresh screenshot of the same window; the frame is consumed when the window moves or changes.
 Virtual-screen typeText accepts arbitrary Unicode. Re-read after changes; trees are full, not diffs.
 Two worlds exist: applications already running on the user's desktop are shared and observing them affects the user;
@@ -43,9 +43,9 @@ function createChannel({ subprocess }, config) {
 
 export function apply(ctx, config) {
   if (process.platform !== 'linux') throw new Error('cua-linux requires a Linux Host')
-  const input = process.env.DSH_CUA_INPUT === 'wayland'
   // The virtual screen's seat is always usable; only the real desktop needs the
-  // explicit system-input switch, which the helper enforces per world.
+  // explicit system-input switch, which the Host passes per request and the
+  // helper enforces per world.
   const methods = [...baseMethods, ...inputMethods]
   const skillPath = fileURLToPath(new URL('./skills/dsh-cua-linux-doc.md', import.meta.url))
   ctx.inject(['skills'], (ctx) => {
@@ -59,7 +59,7 @@ export function apply(ctx, config) {
   installCua(ctx, config, {
     helperPath: fileURLToPath(new URL('./bin/dsh-cua-atspi', import.meta.url)),
     createChannel, acceptsPidSelector: true,
-    capabilities: { platform: 'linux', methods, appLevelAccessibility: true, systemInput: input,
+    capabilities: { platform: 'linux', methods, appLevelAccessibility: true, systemInput: true,
       keyboard: ['app', 'window'], browser: false, coordinateSpace: 'screenshot-pixels' },
     getGuidance: () => `${COMMON_GUIDANCE.replace(PLATFORM_INPUT_NOTES, '')}\n\n${notes(methods)}`,
     permissionParameters: (_method, permission) => ({ permission }),

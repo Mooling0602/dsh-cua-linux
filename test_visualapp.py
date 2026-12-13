@@ -95,9 +95,9 @@ class VisualApplicationTests(TestCase):
         handle, _ = self.app()
         windows = self.desktop.request('listWindows', {'appHandle': handle})
         wid = windows[0]['windowId']
-        with patch.dict('os.environ', {'DSH_CUA_INPUT': 'wayland'}):
-            with self.assertRaises(Refusal) as caught:
-                self.desktop.request('click', {'appHandle': handle, 'windowId': wid, 'x': 100, 'y': 50})
+        with self.assertRaises(Refusal) as caught:
+            self.desktop.request('click', {'appHandle': handle, 'windowId': wid, 'x': 100, 'y': 50,
+                                           'useSystemInput': True})
         self.assertEqual(caught.exception.code, 'SCREENSHOT_REQUIRED')
 
     def test_screenshot_then_click_maps_to_screen_and_requires_system_input(self):
@@ -107,14 +107,13 @@ class VisualApplicationTests(TestCase):
         with patch.object(self.desktop, 'visual_capture', return_value=(png(), 4, 3)):
             image = self.desktop.request('screenshot', {'appHandle': handle, 'windowId': wid})
             self.assertEqual(image['coordinateSpace'], 'window-points')
-            with patch.dict('os.environ', {'DSH_CUA_INPUT': ''}):
-                with self.assertRaises(Refusal) as caught:
-                    self.desktop.request('click', {'appHandle': handle, 'windowId': wid, 'x': 100, 'y': 50})
-                self.assertEqual(caught.exception.code, 'UNSUPPORTED_OPERATION')
+            with self.assertRaises(Refusal) as caught:
+                self.desktop.request('click', {'appHandle': handle, 'windowId': wid, 'x': 100, 'y': 50})
+            self.assertEqual(caught.exception.code, 'UNSUPPORTED_OPERATION')
             seat = Mock(layout=Mock(return_value=(0, 0, 1280, 720)))
-            with patch.object(self.desktop, 'visual_seat', return_value=seat), \
-                    patch.dict('os.environ', {'DSH_CUA_INPUT': 'wayland'}):
-                reply = self.desktop.request('click', {'appHandle': handle, 'windowId': wid, 'x': 100, 'y': 50})
+            with patch.object(self.desktop, 'visual_seat', return_value=seat):
+                reply = self.desktop.request('click', {'appHandle': handle, 'windowId': wid, 'x': 100, 'y': 50,
+                                                       'useSystemInput': True})
                 self.assertTrue(reply['dispatched'])
                 seat.move_fraction.assert_called_once_with((10 + 100) / 1280, (20 + 50) / 720)
                 seat.button.assert_any_call('left', True)

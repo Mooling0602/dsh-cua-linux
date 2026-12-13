@@ -35,7 +35,7 @@ This is the path for WeChat, games, Electron/custom-toolkit windows and anything
 ## Typing
 
 - Virtual screen: `typeText` accepts arbitrary Unicode (CJK, emoji) by generating a keymap per text; `pressKey` supports named keys and modifiers such as `['control']`.
-- Real desktop: keyboard input requires the session to enable system input (`DSH_CUA_INPUT=wayland`); otherwise the helper refuses it. Real-desktop `typeText` is limited to printable ASCII; use the app's own paste UI for other text.
+- Real desktop: input requires the user to enable **Allow requests to use the system mouse and keyboard** in the Computer use settings; the helper refuses it otherwise. Real-desktop `typeText` is limited to printable ASCII; use the app's own paste UI for other text.
 - `paste` is not implemented; do not retry it.
 
 ## Reading results

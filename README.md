@@ -83,7 +83,8 @@ protocols, never `uinput`, because that would attach to the user's kernel seat.
 The session holds a keyboard and pointer for its whole lifetime: Chromium-family
 applications abort their Wayland connection when a seat cannot hand out both,
 and the Agent may never have enabled input at all. This also means virtual-screen
-typing and pointing do not need `DSH_CUA_INPUT`; only the shared desktop does.
+typing and pointing do not need the system-input permission; only the shared
+desktop does.
 The shared desktop keeps the `uinput`-first device from the section below. Set
 `DSH_CUA_VIRTUAL_SCREEN_SIZE` (default `1280x720`) to change the virtual
 screen's size.
@@ -178,13 +179,14 @@ for unresolved executables. Artwork is presentation, never proof of identity.
 
 ## System input (opt-in)
 
-Keyboard and pointer injection on the **shared desktop** is off unless the
-session sets `DSH_CUA_INPUT` to something other than `0`/`off`. Only then does
-`permissionStatus` report `systemInput: true`. The virtual screen is separate:
-its own seat is always usable, so `typeText` and `pressKey` there never need
-that switch. The provider always advertises `keyboard`, because the virtual
-screen can receive keystrokes; on the shared desktop the helper refuses them
-with `UNSUPPORTED_OPERATION` until input is enabled.
+Keyboard and pointer injection on the **shared desktop** is off until the user
+enables **Allow requests to use the system mouse and keyboard** in the Computer
+use settings. The provider advertises `systemInput` so that switch exists, but
+it starts blocked. Once enabled, the Host marks each request with
+`useSystemInput: true`; the helper refuses real-desktop input without that flag.
+The virtual screen is separate: its own seat is always usable, so `typeText`
+and `pressKey` there never need the switch. The provider always advertises
+`keyboard`, because the virtual screen can receive keystrokes.
 
 Two backends exist, chosen at runtime:
 

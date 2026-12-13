@@ -40,8 +40,8 @@ class BusLost(Exception):
     """Transport failure, not an unreadable node in an otherwise live tree."""
 
 
-def input_enabled():
-    return os.environ.get('DSH_CUA_INPUT', '') not in ('', '0', 'off')
+def system_input(params):
+    return params.get('useSystemInput') is True
 
 
 def digest(*parts):
@@ -657,13 +657,13 @@ class Desktop:
         return (f'window {json.dumps(entry["base"], ensure_ascii=False)} — no accessibility tree; '
                 'use getScreenshot and coordinate clicks')
 
-    def visual_seat(self, world):
+    def visual_seat(self, world, params):
         if world.virtual:
             session = world.start()
             if session.seat is None:
                 raise Refusal('UNSUPPORTED_OPERATION', 'The virtual screen has no input seat')
             return session.seat
-        return self.virtual_input()
+        return self.virtual_input(params)
 
     def visual_frame(self, params, entry, rows):
         """The captured window a point operation may use."""
@@ -677,7 +677,7 @@ class Desktop:
         if wid not in rows:
             raise Refusal('WINDOW_NOT_FOUND', 'Refresh the selected application windows')
         contract, raw = rows[wid]
-        if not world.virtual and not input_enabled():
+        if not world.virtual and not system_input(params):
             raise Refusal('UNSUPPORTED_OPERATION', 'System input is not enabled for this session')
         if frame is None or frame[0] != wid or frame[1] != raw.get('id') or frame[2] != raw:
             raise Refusal('SCREENSHOT_REQUIRED', 'Point input requires a fresh verified frame')
@@ -691,7 +691,7 @@ class Desktop:
             x, y = x * bounds['width'], y * bounds['height']
         if not (0 <= x <= bounds['width'] and 0 <= y <= bounds['height']):
             raise Refusal('INVALID_ARGUMENT', 'Point outside the window')
-        seat = self.visual_seat(entry['world'])
+        seat = self.visual_seat(entry['world'], params)
         left, top, width, height = seat.layout()
         if width <= 0 or height <= 0:
             raise Refusal('UNSUPPORTED_OPERATION', 'Unknown layout size for pointer input')
@@ -746,9 +746,9 @@ class Desktop:
                 time.sleep(0.03)
             return dict(dispatched=True)
         if method in ('typeText', 'pressKey', 'sendKeyEvent', 'toggleMouse'):
-            if not entry['world'].virtual and not input_enabled():
+            if not entry['world'].virtual and not system_input(params):
                 raise Refusal('UNSUPPORTED_OPERATION', 'System input is not enabled for this session')
-            seat = self.visual_seat(entry['world'])
+            seat = self.visual_seat(entry['world'], params)
             if method == 'typeText':
                 seat.type_text(params['text'])
             elif method == 'pressKey':
@@ -895,11 +895,11 @@ class Desktop:
                 pass
         return self.dispatch('click', params, target, role)
 
-    def virtual_input(self):
+    def virtual_input(self, params=None):
         # The virtual screen is the Agent's own seat: driving it cannot move the
         # user's pointer or take the user's focus, so it does not need the
         # shared desktop's explicit system-input switch.
-        if not input_enabled() and not self.active.virtual:
+        if not self.active.virtual and not system_input(params or {}):
             raise Refusal('UNSUPPORTED_OPERATION', 'System input is not enabled for this session')
         world = self.active
         device = self.inputs.get(world.label)
@@ -932,7 +932,7 @@ class Desktop:
         return left + width / 2, top + height / 2
 
     def inject(self, method, params, root, name, key, pid):
-        device = self.virtual_input()
+        device = self.virtual_input(params)
         if method == 'typeText':
             device.type_text(params['text'])
             return dict(dispatched=True)
@@ -1001,7 +1001,7 @@ class Desktop:
 
     def status(self, method, available):
         virtual = self.worlds.get('virtual') is not None
-        system = available and input_enabled() and (
+        system = available and (
             input_uinput.available() or input_wlr.available() or virtual)
         status = dict(accessibility=available,
                       screenRecording=available and (bool(toplevel.backend()) or virtual),
