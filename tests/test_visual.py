@@ -60,6 +60,21 @@ class IconTests(TestCase):
         with patch.dict(os.environ, {'XDG_DATA_DIRS': '/nonexistent'}):
             self.assertEqual(application_name('wechat', '微信', None), '微信')
 
+    def test_bare_exec_matches_running_build_not_path_copy(self):
+        # The Desktop Host starts an app from its own package while PATH names
+        # another build of the same program; the entry must still be found.
+        with TemporaryDirectory() as root, TemporaryDirectory() as other:
+            share = Path(root)
+            (share / 'applications').mkdir(parents=True)
+            exe = share / 'prog'
+            exe.touch(mode=0o755)
+            (share / 'applications' / 'prog.desktop').write_text(
+                '[Desktop Entry]\nName=Prog Name\nIcon=prog\nExec=prog %u\n', encoding='utf-8')
+            decoy = Path(other) / 'prog'
+            decoy.touch(mode=0o755)
+            with patch.dict(os.environ, {'XDG_DATA_DIRS': str(share), 'PATH': other}):
+                self.assertEqual(application_name(executable=str(exe)), 'Prog Name')
+
     def test_wrapped_atspi_app_with_bare_exec_and_scalable_icon(self):
         with TemporaryDirectory() as root, patch.dict(os.environ, PATH=root, XDG_DATA_DIRS=root,
                                                        DSH_CUA_RSVG_CONVERT='/test/rsvg-convert'):

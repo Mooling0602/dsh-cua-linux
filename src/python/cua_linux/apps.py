@@ -103,9 +103,13 @@ def _exec_tokens(values, target):
         # A bare Exec=dolphin resolves via PATH. Do not mistake arguments
         # for executable names, or match based on a basename alone.
         if tokens and tokens[0] == target.name.removeprefix('.').removesuffix('-wrapped'):
-            resolved = shutil.which(tokens[0])
-            if resolved:
-                yield resolved
+            # PATH may hold a different build of the same program (an app
+            # started from its own package while the profile names another),
+            # so also try the running executable's own directory and its bin/.
+            for directory in (None, target.parent, target.parent / 'bin'):
+                resolved = shutil.which(tokens[0]) if directory is None else str(directory / tokens[0])
+                if resolved and os.path.exists(resolved):
+                    yield resolved
         for token in tokens:
             if token.startswith('/'):
                 yield token
