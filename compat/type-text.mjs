@@ -1,4 +1,4 @@
-// rc.1 bundles the same protocol into several independent entry points.
+// The published bundle duplicates the same protocol into several entry points.
 export function patchTypeText(edit) {
   function replace(file, before, after) {
     edit(file, source => {

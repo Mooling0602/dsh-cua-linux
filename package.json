@@ -13,6 +13,6 @@
     "./package.json": "./package.json"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-cua": "0.3.0-rc.1"
+    "@deepseek-ai/dsh-cua": "0.3.0-rc.2"
   }
 }

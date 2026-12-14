@@ -1,10 +1,10 @@
 # Maintaining dsh-cua-linux
 
-This is a downstream Computer Use provider for DeepSeek Harness (DSH) Desktop on x86_64 Linux. The current integration targets DSH `0.3.0-rc.1`. See the [user guide](README.md) for everyday use and the [compatibility guide](docs/compatibility.md) for the upstream blockers and patch checks.
+This is a downstream Computer Use provider for DeepSeek Harness (DSH) Desktop on x86_64 Linux. The current integration targets DSH `0.3.0-rc.2`. See the [user guide](README.md) for everyday use and the [compatibility guide](docs/compatibility.md) for the upstream blockers and patch checks.
 
 ## Packaging contract
 
-The default flake package builds the native helper, not Desktop. For a complete distribution, prepare a writable copy of `@deepseek-ai/dsh-cua` with its dependency links, run `node compat/apply.mjs /absolute/path/to/copy` once with Node 24, and give that same patched module to the Desktop bundle and Linux provider. Separate copies will not share `CuaAccess`.
+The default flake package builds the native helper, not Desktop. For a complete distribution, prepare a writable copy of `@deepseek-ai/dsh-cua` with its dependency links, run `node compat/apply.mjs /absolute/path/to/copy` once with Node 24, and give that same patched module to the built-in `ui-cua` plugin and the Linux provider. Separate copies will not share `CuaAccess`.
 
 ```nix
 pkgs.callPackage ./default.nix {
@@ -12,17 +12,21 @@ pkgs.callPackage ./default.nix {
 }
 ```
 
-Link the result as `@mooling0602/dsh-cua-linux` under the Desktop bundle's `node_modules`, declare the dependency, add `linux` to its supported platforms, and insert the following entry alongside the other platform providers:
+DSH `0.3.0-rc.2` retired the optional `@deepseek-ai/dsh-cua-bundle` and moved the CUA packages from `packages/experimental/` to `packages/computer-use/`. Computer Use is now a built-in `ui-cua` profile entry with an `enabled` switch that defaults to false. The stock Web composition in `@deepseek-ai/dsh-web-app/cua.patch.yml` inserts `ui-cua` and a `cua-runtime` group; the group mounts rows that inject `cuaEnabled` only while `ui-cua.enabled` is true.
+
+Link the result as `@mooling0602/dsh-cua-linux` under the Desktop runtime's `node_modules`. Patch the installed `@deepseek-ai/dsh-web-app/cua.patch.yml` (or the equivalent composition layer) so the `ui-cua` row is not disabled on Linux and the `cua-runtime` group contains the following entry alongside the other platform providers:
 
 ```yaml
 - id: cua-linux
   name: '@mooling0602/dsh-cua-linux'
-  inject: [cuaInputPreference]
+  inject: [cuaEnabled]
   disabled: !!js process.platform !== 'linux'
   config:
     agentPreset: ptc
     screenshotTimeoutMs: 30000
 ```
+
+Keep the row inside `cua-runtime` and keep `inject: [cuaEnabled]`. That is how the runtime group withdraws the provider and its tools when Computer Use is turned off. Enable `ui-cua` in the profile, or set `ui-cua.config.enabled` to true in the composition, before expecting the native provider to load. The `screenshotTimeoutMs` value shown above is optional; packaging sets it for this backend's visual provider.
 
 [default.nix](default.nix) assembles the Host plugin and links the helper from [helper.nix](helper.nix). The wrapper supplies Python with dbus-python, PyGObject, Pillow and pywayland, plus the native capture, input and virtual screen dependencies. Its install check loads the plugin and both locales, then exercises the helper without a display or session bus. AT-SPI must report unavailable in that environment.
 

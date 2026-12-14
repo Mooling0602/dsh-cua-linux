@@ -7,7 +7,7 @@ import { patchTypeText } from './type-text.mjs'
 
 export function patchCua(dir) {
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-  if (pkg.name !== '@deepseek-ai/dsh-cua' || pkg.version !== '0.3.0-rc.1') {
+  if (pkg.name !== '@deepseek-ai/dsh-cua' || pkg.version !== '0.3.0-rc.2') {
     throw new Error(`Review Linux CUA compatibility for ${pkg.name}@${pkg.version}`)
   }
 

@@ -1,6 +1,8 @@
-// Exercise the packaged bridge and Host with an in-memory native channel.
-// No desktop, real permission store, helper process or input device is used.
+// Exercise the packaged bridge and Host with an in-memory native channel, and
+// check the generated Client bundle for the Linux permission UI. No desktop,
+// real permission store, helper process or input device is used.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -9,6 +11,17 @@ import { PassThrough } from 'node:stream'
 
 const local = createRequire(resolve(process.argv[2], 'package.json'))
 const load = name => import(local.resolve(`@deepseek-ai/${name}`))
+
+// The generated Client bundle is minified. Keep a lightweight guard that the
+// rc.2 settings page received the Linux status, retry and translation patch.
+const client = readFileSync(resolve(process.argv[2], 'lib/client.js'), 'utf8')
+assert.match(client, /function LinuxStatus\(/)
+for (const lang of ['en', 'zh', 'ja', 'es', 'fr', 'de', 'ru', 'pt']) {
+  assert.ok(client.includes(`const ${lang}={"linuxReady":`), `missing Linux labels for ${lang}`)
+}
+assert.match(client, /switch\(system\.platform\)\{case "linux":return system\.accessibility;/)
+assert.match(client, /observed\?\.platform==="linux"\?/)
+
 const home = await mkdtemp(join(tmpdir(), 'type-text-'))
 process.env.DSH_HOME = home
 delete process.env.DSH_PROFILE

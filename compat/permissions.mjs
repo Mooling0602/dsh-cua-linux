@@ -72,9 +72,9 @@ const linuxStatus = `function LinuxStatus({system,error,busy,refresh,t}) {
 
 function panel(source) {
   for (const [lang, [linuxReady, linuxMissing, linuxEnable, linuxScope]] of Object.entries(translations)) {
-    const anchor = `const ${lang}={intro:`
+    const anchor = `const ${lang}={computerUse:`
     const entries = JSON.stringify({ linuxReady, linuxMissing, linuxEnable, linuxScope, linuxCapture: capture[lang] }).slice(1, -1)
-    source = replace(source, anchor, `const ${lang}={${entries},intro:`)
+    source = replace(source, anchor, `const ${lang}={${entries},computerUse:`)
   }
   source = replace(source, 'function systemReady(system){switch(system.platform){',
     `${linuxStatus}function systemReady(system){switch(system.platform){case "linux":return system.accessibility;`)
