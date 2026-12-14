@@ -68,12 +68,12 @@ class FrameTests(unittest.TestCase):
             self.assertEqual(preview.screen_title(1280, 720), '虚拟屏 1280×720')
             self.assertEqual(naming.world_label(True, visual=True), '虚拟屏·视觉')
             os.environ['LC_MESSAGES'] = 'en_GB.UTF-8'
-            self.assertEqual(preview.screen_title(1280, 720), 'Virtual screen 1280×720')
-            self.assertEqual(naming.world_label(True, visual=True), 'Virtual screen · Visual')
+            self.assertEqual(preview.screen_title(1280, 720), 'Virtual Screen 1280×720')
+            self.assertEqual(naming.world_label(True, visual=True), 'Virtual Screen · Visual')
             os.environ['LC_ALL'] = 'zh-Hans'
-            self.assertEqual(naming.world_label(False), '真机')
+            self.assertEqual(naming.world_label(False), '当前桌面')
             os.environ['LC_ALL'] = 'fr_FR.UTF-8'
-            self.assertEqual(naming.world_label(False), 'Shared desktop')
+            self.assertEqual(naming.world_label(False), 'Current Desktop')
 
 
 class IndicatorTests(unittest.TestCase):

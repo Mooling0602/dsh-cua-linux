@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh.md)
 
-`dsh-cua-linux` adds Linux support for Computer Use in DeepSeek Harness Desktop. You can ask an agent to inspect an open application or start one on a separate virtual screen.
+`dsh-cua-linux` adds Linux support for Computer Use in DeepSeek Harness Desktop. You can ask an agent to inspect an open application on the **Current Desktop** or start one on the **Virtual Screen**.
 
 ## Installation
 
@@ -16,8 +16,8 @@ This repository is for packagers. You cannot install it as a standalone plugin i
 2. Tell the agent which application and screen to use and when to stop. For example: “Look at the text editor already open on my desktop. Tell me the document title without changing anything.”
 3. Review the application and requested access when prompted. Only enable requests for system input in the Computer use settings if the agent needs your mouse or keyboard. It may move your pointer or type into the focused window.
 
-To keep working without interruption, choose an application that is not running. For example: “Open the calculator on the virtual screen, calculate 37 × 24 and tell me the result.” The virtual screen has its own pointer and keyboard, but applications can still access your files and settings.
+To keep working without interruption, choose an application that is not running. For example: “Open the calculator on the Virtual Screen, calculate 37 × 24 and tell me the result.” The Virtual Screen has its own pointer and keyboard, but applications can still access your files and settings.
 
-To release the virtual screen without ending the session, ask the agent to quit the applications it opened there. The preview and private screen close automatically once those processes have exited and no windows remain. Pausing between commands does not close an open application.
+To release the Virtual Screen without ending the session, ask the agent to quit the applications it opened there. The preview and Virtual Screen close automatically once those processes have exited and no windows remain. Pausing between commands does not close an open application.
 
 See [CONTEXT.md](CONTEXT.md) for packaging and maintenance notes.

@@ -12,9 +12,9 @@ const baseMethods = ['getCapabilities', 'listApps', 'findApps', 'getApp', 'listW
 const inputMethods = ['mouseMove', 'toggleMouse', 'typeText', 'pressKey', 'sendKeyEvent']
 const skillName = 'dsh-computer-use-linux'
 const notes = (methods) => `Linux: only ${methods.join(', ')} are available. Load ${skillName} before driving applications.
-Check the screen and isRunning in findApps, then select by id. Selecting a stopped app launches it on the virtual screen, which shares the user's files but not their input devices.
+Check the screen label (Current Desktop / 当前桌面 or Virtual Screen / 虚拟屏) and isRunning in findApps, then select by id. Selecting a stopped app launches it on the Virtual Screen, which shares the user's files but not their input devices.
 Prefer AT-SPI elements from getAccessibilityTree. Without a tree, use getScreenshot and coordinate clicks. Take a fresh screenshot of the same window before each point operation. Recheck after changes; trees are full, not diffs.
-Shared desktop pointer and keyboard injection requires the user's system input setting and useSystemInput: true on every call. Use typeText(text, { useSystemInput: true }) for printable ASCII. On the virtual screen omit the flag; typeText accepts Unicode. No foreground switching or clipboard paste.`
+On the Current Desktop, pointer and keyboard injection requires the user's system input setting and useSystemInput: true on every call. Use typeText(text, { useSystemInput: true }) for printable ASCII. On the Virtual Screen omit the flag; typeText accepts Unicode. No foreground switching or clipboard paste.`
 
 // One private stream per Agent or permission query. NativeClient owns request
 // framing, deadlines, cancellation, cleanup and application handle lifetimes.

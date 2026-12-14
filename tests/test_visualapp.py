@@ -51,10 +51,10 @@ class VisualApplicationTests(TestCase):
         entry = {'Name': 'WeChat', 'Name[zh]': '微信'}
         self.enterContext(patch('cua_linux.apps.desktop_entry', return_value=entry))
         original, = self.desktop.request('listApps', {})
-        self.assertEqual(original['name'], '微信（真机·视觉）')
+        self.assertEqual(original['name'], '微信（当前桌面·视觉）')
         with patch.dict(os.environ, {'LC_ALL': '', 'LC_MESSAGES': 'en_US.UTF-8', 'LANG': 'zh_CN.UTF-8'}):
             translated, = self.desktop.request('listApps', {})
-            self.assertEqual(translated['name'], 'WeChat (Shared desktop · Visual)')
+            self.assertEqual(translated['name'], 'WeChat (Current Desktop · Visual)')
             self.assertEqual(original['id'], translated['id'])
             selected = self.desktop.request('getApp', {'selector': original['id']})
             self.assertEqual(selected['name'], translated['name'])
@@ -72,7 +72,7 @@ class VisualApplicationTests(TestCase):
             with patch.dict(os.environ, {'XDG_DATA_DIRS': str(share)}):
                 handle, _ = self.app()
                 windows = self.desktop.request('listWindows', {'appHandle': handle})
-                self.assertEqual(windows[0]['appName'], 'Google Chrome (真机·视觉)')
+                self.assertEqual(windows[0]['appName'], 'Google Chrome (当前桌面·视觉)')
                 self.assertEqual(windows[0]['title'], row['title'])
 
     def test_atspi_processes_are_not_duplicated(self):
@@ -80,7 +80,7 @@ class VisualApplicationTests(TestCase):
             (dict(id='atspi', identity='atspi', name='微信', isRunning=True, pid=42),
              ('peer', '/root'), '/usr/bin/wechat', self.desktop.worlds['real'])]))
         rows = self.desktop.request('listApps', {})
-        self.assertEqual([row['name'] for row in rows], ['微信（真机）'])
+        self.assertEqual([row['name'] for row in rows], ['微信（当前桌面）'])
 
     def test_frame_only_atspi_app_downgrades_to_visual(self):
         self.enterContext(patch.object(Desktop, 'discover', return_value=[
@@ -88,11 +88,11 @@ class VisualApplicationTests(TestCase):
              ('peer', '/root'), '/usr/bin/wechat', self.desktop.worlds['real'])]))
         self.enterContext(patch.object(Desktop, 'children', return_value=[]))
         reply = self.desktop.request('getApp', {'selector': 'atspi'})
-        self.assertEqual(reply['name'], '微信（真机·视觉）')
+        self.assertEqual(reply['name'], '微信（当前桌面·视觉）')
         handle = reply['appHandle']
         self.assertEqual(self.desktop.apps[handle]['kind'], 'visual')
         self.assertEqual([row['name'] for row in self.desktop.request('listApps', {})],
-                         ['微信（真机·视觉）'])
+                         ['微信（当前桌面·视觉）'])
 
     def test_atspi_app_with_child_nodes_stays_accessible(self):
         self.enterContext(patch.object(Desktop, 'discover', return_value=[
