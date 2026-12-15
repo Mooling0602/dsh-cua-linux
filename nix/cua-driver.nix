@@ -31,7 +31,7 @@ in
 rustPlatform.buildRustPackage rec {
   pname = "dsh-cua-linux-driver";
   version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).package.version;
-  # The Rust candidate is self-contained: its UI translations are embedded
+  # The Rust driver is self-contained: its UI translations are embedded
   # from src/cua-driver/ui/labels.json at compile time. No Python source is an input
   # to the build or part of the installed output.
   src = lib.fileset.toSource {
@@ -45,7 +45,7 @@ rustPlatform.buildRustPackage rec {
   cargoLock.lockFile = ../Cargo.lock;
   nativeBuildInputs = [ makeWrapper ];
 
-  # Keep the unwrapped executables together: the helper locates its sibling
+  # Keep the unwrapped executables together: the driver locates its sibling
   # dsh-cua-ui next to current_exe. Both public entry points receive the same
   # private-session environment so direct UI launches behave identically.
   postInstall = ''
@@ -74,7 +74,7 @@ rustPlatform.buildRustPackage rec {
   '';
 
   meta = {
-    description = "Rust candidate for the DeepSeek Harness Linux CUA helper";
+    description = "Rust driver for the DeepSeek Harness Linux CUA backend";
     mainProgram = "dsh-cua-atspi";
     platforms = [ "x86_64-linux" "aarch64-linux" ];
   };

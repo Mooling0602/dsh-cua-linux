@@ -1,4 +1,4 @@
-// The Linux helper reports AT-SPI availability, not a macOS TCC grant. Extend
+// The Linux driver reports AT-SPI availability, not a macOS TCC grant. Extend
 // only the permission result union, never application grants or action inputs.
 
 function replace(source, anchor, value, expected = 1) {

@@ -4,7 +4,7 @@
 
 `dsh-cua-linux` 为 Linux 上的 DeepSeek Harness 桌面版提供自动电脑操作功能。你可以让智能体查看**当前桌面**上已打开的应用，也可以让它在独立的**虚拟屏**上启动应用。
 
-辅助程序使用 Rust 实现：原生 `dsh-cua-atspi` 进程负责桌面操作，独立的 `dsh-cua-ui` 进程负责指示器和虚拟屏预览。旧 Python 后端已移除。
+驱动使用 Rust 实现：原生 `dsh-cua-atspi` 进程负责桌面操作，独立的 `dsh-cua-ui` 进程负责指示器和虚拟屏预览。旧 Python 后端已移除。
 
 DSH Host 侧的薄注册接缝使用 TypeScript 编写并编译为 ESM JavaScript。它只负责注册提供者、读取配置和启动原生通道；桌面操作与输入权限执行仍全部在 Rust 中。
 

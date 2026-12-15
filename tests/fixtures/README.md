@@ -1,6 +1,6 @@
-# Rust helper 契约覆盖表
+# Rust driver 契约覆盖表
 
-`node tests/native-contract.mjs <helper>` 在无桌面环境下逐条发送 [offline.json](offline.json) 的 `[method, params, expected]`。对象代表完整结果，字符串代表错误码。每次只允许一个在途请求。离线测试不能证明桌面操作可用。
+`node tests/native-contract.mjs <driver>` 在无桌面环境下逐条发送 [offline.json](offline.json) 的 `[method, params, expected]`。对象代表完整结果，字符串代表错误码。每次只允许一个在途请求。离线测试不能证明桌面操作可用。
 
 下表对照基线来自 `main@7651eb7` 的 Python 测试；旧实现、元数据和这些测试已从当前分支删除，需要查阅时使用主分支或远程主分支内容。本仓库只保留 Rust 验收。
 

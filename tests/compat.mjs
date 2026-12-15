@@ -1,6 +1,6 @@
 // Exercise the packaged bridge and Host with an in-memory native channel, and
 // check the generated Client bundle for the Linux permission UI. No desktop,
-// real permission store, helper process or input device is used.
+// real permission store, driver process or input device is used.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'

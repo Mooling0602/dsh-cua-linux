@@ -1,4 +1,4 @@
-//! Candidate helper with per-connection application and display state.
+//! Linux CUA driver with per-connection application and display state.
 use serde_json::{json, Value};
 mod runtime;
 use std::io::{self, BufReader};
@@ -48,7 +48,7 @@ fn dispatch(method: &str) -> Result<Value, (&'static str, &'static str)> {
         }
         _ => Err((
             "UNSUPPORTED_OPERATION",
-            "Operation unavailable in this helper",
+            "Operation unavailable in this driver",
         )),
     }
 }

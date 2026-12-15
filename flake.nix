@@ -6,11 +6,11 @@
     forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
   in {
     packages = forAllSystems (pkgs: let
-      rustHelper = pkgs.callPackage ./nix/helper-rust.nix { };
+      rustDriver = pkgs.callPackage ./nix/cua-driver.nix { };
       typescript = pkgs.callPackage ./nix/typescript.nix { };
     in {
-      default = rustHelper;
-      helper-rust = rustHelper;
+      default = rustDriver;
+      driver-rust = rustDriver;
       inherit typescript;
     });
     devShells = forAllSystems (pkgs: {

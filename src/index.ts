@@ -50,7 +50,7 @@ const createChannel: CuaBackend['createChannel'] = ({ subprocess }, config) => {
     close() { child.terminate() },
     async waitForClose() {
       await done
-      if (!await child.waitForExit()) throw new Error('Linux CUA helper did not exit')
+      if (!await child.waitForExit()) throw new Error('Linux CUA driver did not exit')
     },
   }
 }
@@ -59,7 +59,7 @@ export function apply(ctx: CuaContext, config: CuaConfig): void {
   if (process.platform !== 'linux') throw new Error('cua-linux requires a Linux Host')
   // The virtual screen's seat is always usable; only the real desktop needs the
   // explicit system-input switch, which the Host passes per request and the
-  // helper enforces per world.
+  // driver enforces per world.
   const methods = [...baseMethods, ...inputMethods]
   const skillPath = fileURLToPath(new URL(`../skills/${skillName}.md`, import.meta.url))
   ctx.inject(['skills'], (ctx) => {

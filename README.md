@@ -4,7 +4,7 @@ English · [简体中文](README.zh.md)
 
 `dsh-cua-linux` adds Linux support for Computer Use in DeepSeek Harness Desktop. You can ask an agent to inspect an open application on the **Current Desktop** or start one on the **Virtual Screen**.
 
-The helper is implemented in Rust: a native `dsh-cua-atspi` process and a separate `dsh-cua-ui` process for the indicator and virtual-screen preview. The former Python backend has been removed.
+The driver is implemented in Rust: a native `dsh-cua-atspi` process and a separate `dsh-cua-ui` process for the indicator and virtual-screen preview. The former Python backend has been removed.
 
 The thin DSH Host registration seam is TypeScript, compiled to ESM JavaScript. It only registers the provider, reads configuration and starts native channels; desktop operations and input enforcement remain in Rust.
 

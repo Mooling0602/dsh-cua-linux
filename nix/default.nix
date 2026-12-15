@@ -1,7 +1,7 @@
 { lib, callPackage, stdenvNoCC, nodejs_24, provider }:
 let
   manifest = lib.importJSON ../package.json;
-  helper = callPackage ./helper-rust.nix { };
+  driver = callPackage ./cua-driver.nix { };
   typescript = callPackage ./typescript.nix { };
 in
 stdenvNoCC.mkDerivation {
@@ -29,7 +29,7 @@ stdenvNoCC.mkDerivation {
     cp -r ${../locale} "$out/locale"
     cp -r ${../skills} "$out/skills"
     ln -s ${provider} "$out/node_modules/@deepseek-ai/dsh-cua"
-    ln -s ${helper}/bin/dsh-cua-atspi "$out/bin/dsh-cua-atspi"
+    ln -s ${driver}/bin/dsh-cua-atspi "$out/bin/dsh-cua-atspi"
     runHook postInstall
   '';
   doInstallCheck = true;

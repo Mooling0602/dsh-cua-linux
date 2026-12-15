@@ -1,4 +1,4 @@
-//! Independent overlay daemons started by the helper on a best-effort basis.
+//! Independent overlay daemons started by the driver on a best-effort basis.
 use dsh_cua_linux_driver::ui::{indicator::Indicator, preview::Preview};
 use std::{
     path::Path,

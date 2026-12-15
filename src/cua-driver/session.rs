@@ -1,4 +1,4 @@
-//! Private Sway and buses. The helper's own environment is never changed.
+//! Private Sway and buses. The driver's own environment is never changed.
 use crate::{
     apps::Failure,
     capture::{self, Check, Placement, FAILED, UNSUPPORTED},
@@ -546,7 +546,7 @@ impl Drop for Session {
             g.signal(libc::SIGKILL);
             // Never block unbounded on a process stuck in the kernel. A child
             // that has not exited by the deadline is left to be reparented
-            // when this helper exits; we still avoid recursing into a mount.
+            // when this driver exits; we still avoid recursing into a mount.
             while Instant::now() < kill_deadline {
                 match g.child.try_wait() {
                     Ok(Some(_)) | Err(_) => break,

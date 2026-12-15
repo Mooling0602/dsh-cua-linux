@@ -1,6 +1,6 @@
 //! Best-effort clients for the two optional UI processes.
 //!
-//! The helper never paints from its own request loop. Failures are counted
+//! The driver never paints from its own request loop. Failures are counted
 //! locally and never change the result of the operation being annotated.
 use super::preview::Bounds;
 use serde_json::{json, Value};
@@ -37,7 +37,7 @@ fn daemon_binary() -> io::Result<PathBuf> {
     } else {
         Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "dsh-cua-ui is not installed beside the helper",
+            "dsh-cua-ui is not installed beside the driver",
         ))
     }
 }

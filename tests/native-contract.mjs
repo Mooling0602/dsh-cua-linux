@@ -7,9 +7,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import cases from './fixtures/offline.json' with { type: 'json' }
 
-const helper = resolve(process.argv[2])
+const driver = resolve(process.argv[2])
 async function check(args, requests, env = {}) {
-  const child = spawn(helper, args, {
+  const child = spawn(driver, args, {
     env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/dev/null', LANG: 'C.UTF-8', ...env },
     stdio: ['pipe', 'pipe', 'inherit'], timeout: 5000, killSignal: 'SIGKILL',
   })
