@@ -1,13 +1,13 @@
 # Linux CUA 后端：从 Python 完整重写为 Rust
 
-**交接状态：仅完成计划。下一步是 R0，不是删除 Python。** 工作分支为 `refactor!`，对照基线为 `main` 上的 `7651eb7c0f47c1ec96e1076617737a1452d330a9`。版本以本仓库 [package.json](package.json) 锁定的 `@deepseek-ai/dsh-cua@0.3.0-rc.2` 为准，不以开发机正在运行的 DSH 版本为准。
+**交接状态：Rust 后端是当前工作树的默认构建，源码位于 [src/cua-driver](src/cua-driver/)；[flake.nix](flake.nix) 的默认包与 [nix/default.nix](nix/default.nix) 均使用 [nix/helper-rust.nix](nix/helper-rust.nix)。旧 Python 源码、Python 包装器、`pyproject.toml` 与已替代的 unittest 已删除，需要查阅时从 `main@7651eb7` 或远程主分支获取。Rust 实现仅在私有 D-Bus、无头 Sway、Zenity、假 grim/umbriel 和假设备中验证，真实桌面、真实 Portal、真实 uinput 与实际桌面拖动未测试；工作树改动尚未提交，R7a 的真实环境验收仍未完成。** 工作分支为 `refactor!`，对照基线为 `main` 上的 `7651eb7c0f47c1ec96e1076617737a1452d330a9`。版本以本仓库 [package.json](package.json) 锁定的 `@deepseek-ai/dsh-cua@0.3.0-rc.2` 为准，不以开发机正在运行的 DSH 版本为准。
 
 ## 交付范围
 
-- 用 Rust 替换 [整个 Python helper](src/python/cua_linux/)，包括 AT-SPI、纯视觉窗口、输入、截图、虚拟屏、指示器和预览。最终安装包不得调用 Python 实现，也不通过 PyO3 或常驻 Python 服务保留旧逻辑。
-- 保留 [JS Provider](src/index.js)、[兼容补丁](compat/)、Host 授权流程、技能、翻译和 Nix 对外入口。允许改变内部组织和开发方式，不借重写改变 Host 协议、扩大权限或升级 DSH。`refactor!` 是分支名，不是强推或提前替换 `main` 的理由。
+- 用 Rust 替换整个 Python helper，包括 AT-SPI、纯视觉窗口、输入、截图、虚拟屏、指示器和预览。旧 Python 实现已从当前分支删除（历史版本见 `main@7651eb7`）；安装包不调用旧 Python 实现，也不通过 PyO3 或常驻 Python 服务保留旧逻辑。
+- 保留 [Host Provider 接缝](src/index.ts) 的运行时契约与 [兼容补丁](compat/)、Host 授权流程、技能、翻译和 Nix 对外入口。接缝源码已改为 TypeScript 并编译为 `dist/index.js`；Rust 原生进程边界不变。允许改变内部组织和开发方式，不借重写改变 Host 协议、扩大权限或升级 DSH。`refactor!` 是分支名，不是强推或提前替换 `main` 的理由。
 - 仍然交付 `bin/dsh-cua-atspi`。不要求把 Sway、D-Bus、grim、Portal、PipeWire、GStreamer 等外部服务和程序重写为 Rust。逐项记录保留或替换的依赖，不承诺单文件静态部署。
-- 在 R7 前，Python 是可运行的对照实现，Rust 是独立构建的候选实现。一次会话只启动一种实现，不把同一输入请求同时发给两端，不在 Rust 操作失败时自动回退到 Python。
+- 一次会话只启动 Rust 实现，不把输入发给两种实现，不在 Rust 操作失败时回退。需要对照旧行为时从主分支或远程主分支临时获取旧源码，不在当前工作树保留可运行的旧后端。
 
 ## 接手方式
 
@@ -20,20 +20,20 @@
 
 ### Host 与 helper
 
-以 [createChannel](src/index.js)、[CLI](src/python/cua_linux/cli.py)、[方法分组](src/python/cua_linux/constants.py) 和目标版本打过补丁的 Host schema 共同核对。不要把上层 `cua_run_code` 对象 API 当成 stdin 协议。
+以 [createChannel](src/index.ts)、`main@7651eb7` 的 Python CLI/方法分组（历史对照）和目标版本打过补丁的 Host schema 共同核对。不要把上层 `cua_run_code` 对象 API 当成 stdin 协议。
 
 | 边界 | 必须保持的行为 |
 | --- | --- |
 | 进程 | 每条私有通道一个 helper；参数依次为 `axTimeoutMs maxResponseBytes [screenshotTimeoutMs]`，安装测试只传前两个。处理 EOF、SIGTERM、子进程退出与空闲清理。 |
 | JSONL | stdin 为 `{id,method,params}` 或取消帧；stdout 只写单行 `{id,result}` 或 `{id,error:{code,message}}`，原样回传 id，及时 flush。日志走 stderr，不记录截图、树、输入文本或完整环境。 |
 | 时限和错误 | 一个在途请求，执行期间仍能感知取消；取消帧不作为新业务请求。按 UTF-8 编码后含换行的字节数检查上限，超限返回 `NATIVE_RESPONSE_LIMIT`。对外保持错误码，未知方法不能 panic。 |
-| 状态与发现 | `permissionStatus`、`getCapabilities`、`applicationIcons`、`listApps`、`findApps`、`getApp`、`launchApp`。Host 合成能力信息，helper 只回原生字段。区分内部调用与 [对外方法表](src/index.js)。 |
+| 状态与发现 | `permissionStatus`、`getCapabilities`、`applicationIcons`、`listApps`、`findApps`、`getApp`、`launchApp`。Host 合成能力信息，helper 只回原生字段。区分内部调用与 [对外方法表](src/index.ts)。 |
 | 窗口与元素 | `listWindows`、`getState`、`listActions`、`getActionSchema`、`performAction`、`invoke`、`setValue`。无树时不伪造元素，过期快照拒绝操作。 |
 | 截图与输入 | `screenshot`、`click`、`mouseMove`、`toggleMouse`、`typeText`、`pressKey`、`sendKeyEvent`。不新增 `paste`、切换焦点等能力。helper 返回 `window-points` 和图像像素尺寸，Host 对外提供 `screenshot-pixels`，不要重复换算。 |
 
 ### 状态归属和授权
 
-建议从根目录 `Cargo.toml`、`Cargo.lock` 和 `src/rust/{main,lib}.rs` 开始，用显式 Cargo 路径避开已有 `src/index.js`。先做一个 package，只有在预览进程或其他边界确实需要时再加二进制目标。不要把 923 行 `Desktop` 原样翻译成一个 Rust struct。
+Cargo 入口为根目录 `Cargo.toml`、`Cargo.lock`，库与二进制入口位于 `src/cua-driver/{lib,main,ui_main}.rs`。当前仍是一个 package，指示器/预览作为第二个二进制目标隔离运行。不要把旧 `Desktop` 原样翻译成一个 Rust struct。
 
 | 模块 | 拥有的数据和职责 | 不应承担的职责 |
 | --- | --- | --- |
@@ -44,7 +44,7 @@
 | `policy` / `input` | 先验证权限、目标、快照或帧，再生成仅可执行一次的输入操作；设备负责实际派发 | 不自行选择其他桌面，不重放失败或结果不明的输入 |
 | `session` / `ui` | 私有进程组、总线、Wayland 连接、预览与指示器的启动和退出 | 不改进程全局环境，不让可选 UI 失败取消已完成的操作 |
 
-环境标识统一为**当前桌面（Current Desktop）**和**虚拟屏（Virtual Screen）**，见[中英文标签](src/python/cua_linux/labels.json)。显示文本不参与身份匹配或输入路由。
+环境标识统一为**当前桌面（Current Desktop）**和**虚拟屏（Virtual Screen）**，见 Rust 自有的[中英文标签](src/cua-driver/ui/labels.json)。显示文本不参与身份匹配或输入路由。
 
 实现时让 `World` 显式拥有连接和 seat；操作从句柄取得所属 World，窗口与快照至少绑定到 World 代次和应用。Rust 类型系统能区分标识符，但不会自动验证用户批准了哪个目标。
 
@@ -57,7 +57,7 @@
 
 ### R0：冻结可执行契约，不改生产逻辑
 
-- [ ] R0a：重跑 Python 离线基线。用 Node 标准库新增 `tests/native-contract.mjs`，参数为 helper 可执行文件路径。抽取或复用 [安装检查](tests/test.mjs) 的无桌面请求，验证两参数和三参数启动、请求 id、状态字段、无句柄错误、响应上限和 EOF。用临时环境禁用桌面与总线，不依赖真实用户配置。
+- [x] R0a：重跑 Python 离线基线。用 Node 标准库新增 `tests/native-contract.mjs`，参数为 helper 可执行文件路径。抽取或复用 [安装检查](tests/test.mjs) 的无桌面请求，验证两参数和三参数启动、请求 id、状态字段、无句柄错误、响应上限和 EOF。用临时环境禁用桌面与总线，不依赖真实用户配置。
 - [ ] R0b：建立 `tests/fixtures/` 和一张 Python 用例到 Rust 用例的覆盖表。保存脱敏的请求、结果字段和错误码，归一化随机句柄但检查引用关系；保留对稳定选择 id、授权 id 格式和错误优先级的断言。把下面五项已知缺陷单独列为修复，不把错误旧输出录成正确答案。
 
 **验收**：新契约脚本对基线可执行文件通过；记录其命令和结果。仍可用原 Nix 入口构建。不要等完整 Rust 实现才能开始回归测试。
@@ -71,8 +71,8 @@
 
 ### R2：双桌面、身份与应用发现
 
-- [ ] R2a：实现 World、句柄注册表、连接代次与失效。用两条有相同 peer 名的假总线完成回归 A、B。参考 [world.py](src/python/cua_linux/world.py)、[desktop.py](src/python/cua_linux/desktop.py)、[断线测试](tests/test_helper.py)。
-- [ ] R2b：实现 AT-SPI 发现、纯视觉窗口分组、空树降级、桌面条目解析、Nix wrapper 匹配、图标与本地化。实现 `Pending` 和可注入的假启动器；覆盖拒绝授权、启动超时、无关应用先出现。参考 [应用测试](tests/test_visualapp.py) 和 [匹配测试](tests/test_visual.py)。
+- [ ] R2a：实现 World、句柄注册表、连接代次与失效。用两条有相同 peer 名的假总线完成回归 A、B。对照基线为 `main@7651eb7` 的 `world.py`、`desktop.py` 与 `tests/test_helper.py`。
+- [ ] R2b：实现 AT-SPI 发现、纯视觉窗口分组、空树降级、桌面条目解析、Nix wrapper 匹配、图标与本地化。实现 `Pending` 和可注入的假启动器；覆盖拒绝授权、启动超时、无关应用先出现。对照基线为 `main@7651eb7` 的 `test_visualapp.py` 与 `test_visual.py`。
 
 ### R3：AT-SPI 树与操作
 
@@ -80,23 +80,23 @@
 
 ### R4：窗口来源、截图与输入
 
-- [ ] R4a：移植 [截图模块](src/python/cua_linux/capture/)，先做 Umbriel、Sway 几何和假图像，再接 `grim`、Portal 和 PipeWire。保留 `verified / portal / off` 语义；验证失败不能自动弹出 picker。覆盖小数缩放、歧义、最小化、截图中窗口变化和无效 PNG。
-- [ ] R4b：移植 [输入模块](src/python/cua_linux/input/)，先用记录事件的假 seat 验证策略，再接 uinput 和 wlroots。使用 `OwnedFd` 等管理设备；测试部分初始化失败、修饰键释放、跨屏布局、ASCII 与虚拟屏 Unicode。实现回归 C、D、E。参考 [输入测试](tests/test_input.py)。
+- [ ] R4a：移植截图模块（对照 `main@7651eb7` 的 `capture/`），实现 Umbriel、Sway 几何、PNG 校验、`grim` 与 Portal/PipeWire 离线路径。保留 `verified / portal / off` 语义；验证失败不能自动弹出 picker。覆盖小数缩放、歧义、最小化、截图中窗口变化和无效 PNG。
+- [ ] R4b：移植输入模块（对照 `main@7651eb7` 的 `input/`），记录事件的假 seat/假设备验证策略，再接 uinput 和虚拟 wlroots seat。使用受控文件描述符并处理设备释放；测试部分初始化失败、修饰键释放、跨屏布局、ASCII 与虚拟屏 Unicode。实现回归 C、D、E。
 
 ### R5：真实虚拟会话生命周期
 
-- [ ] 按 [虚拟屏实现](src/python/cua_linux/session/virtualscreen.py) 和 [测试](tests/test_virtualscreen.py) 接入 headless Sway、独立 session bus 和 AT-SPI bus、常驻虚拟 seat、主题与应用启动。私有环境只传给对应子进程或连接。处理部分启动失败、应用派生进程、空闲期间 compositor 退出、最后窗口关闭、进程组回收和 Portal 挂载清理。
+- [ ] 按旧虚拟屏行为（历史对照 `main@7651eb7` 的 `session/virtualscreen.py` 与测试）接入 headless Sway、独立 session bus 和 AT-SPI bus、常驻虚拟 seat、背景/GTK 主题与应用启动。私有环境只传给对应子进程或连接。处理部分启动失败、应用派生进程、空闲期间 compositor 退出、最后窗口关闭、进程组回收和 Portal 挂载清理。
 
 **验收**：没有应用进程且确认无窗口才自动关屏；窗口查询失败或 Agent 在等待时不能错误销毁仍在使用的屏幕。重复启动和退出后无遗留进程、挂载或运行目录，当前桌面句柄仍可用。
 
 ### R6：指示器与预览
 
-- [ ] 移植 [UI](src/python/cua_linux/ui/) 与 [标注测试](tests/test_annotation.py)。复用翻译数据，替换生成的 Python Wayland 绑定。保留 layer-shell、点击穿透、指针提示、窗口跟随、缩放、拖动、预览帧率和关闭开关。测试无 layer-shell、UI 子进程崩溃、消息通道断开；主操作不可重复或被误报失败。
+- [ ] 移植 UI 与标注行为（Rust 实现在 [src/cua-driver/ui](src/cua-driver/ui/)，旧对照在 `main@7651eb7`）。翻译数据已归 Rust 自有，Wayland 使用 Rust 协议绑定。保留 layer-shell、点击穿透、指针提示、窗口跟随、缩放、拖动、预览帧率和关闭开关。测试无 layer-shell、UI 子进程崩溃、消息通道断开；主操作不可重复或被误报失败。
 
 ### R7：切换、验证和清理
 
-- [ ] R7a：在候选包上完成下方全部验收。用 [helper.nix](helper.nix) 或其等价入口提供 Rust 二进制与运行时依赖，保持 [flake.nix](flake.nix) 的默认 helper、`lib.mkBackend` 和 [default.nix](default.nix) 的插件布局。审查安装产物，不要让 `cp -r src` 把旧 helper 或构建目录带进交付包。
-- [ ] R7b：单独提交默认构建切换，记录可回退的最后一个 Python 提交。先验证完整 Desktop，再单独移除旧实现、Python 专属元数据与已替代的测试；保留独立契约和回归夹具。同步更新中英文 README、维护说明、兼容文档和本页失效链接。回滚用版本控制恢复旧构建，不在请求期间动态切换。
+- [ ] R7a：在默认 Rust 包上完成下方全部验收。[nix/helper-rust.nix](nix/helper-rust.nix) 提供 `dsh-cua-atspi`、`dsh-cua-ui` 与运行时依赖；[flake.nix](flake.nix) 的默认包、`lib.mkBackend` 和 [nix/default.nix](nix/default.nix) 的插件布局保持兼容。安装包只编译并安装必要的 JS Provider 入口，不夹带 Rust 源码、TS 源码或旧实现。真实桌面验收仍未完成。
+- [ ] R7b：默认构建切换、旧实现/Python 元数据/已替代测试删除、文档同步已在当前工作树完成，可回退的最后一个 Python 提交为 `main@7651eb7`；但工作树未提交且真实 Desktop 验收未完成，因此不勾选。回滚用版本控制恢复旧构建，不在请求期间动态切换。
 
 ## 必须转化为回归测试的五个问题
 
@@ -115,16 +115,11 @@
 在仓库根目录执行。只运行当前阶段已经存在的目标；引号中的环境变量由测试者指向对应构建，不要使用个人桌面作为测试夹具。
 
 ```sh
-# R0：需要带 dbus-python、PyGObject、Pillow、pywayland 的 Python 环境。
-PYTHONPATH=src/python python3 -B -m unittest discover -s tests -p 'test_*.py'
-python_out=$(nix build --no-link --print-out-paths .#default)
-node tests/native-contract.mjs "$python_out/bin/dsh-cua-atspi"
-
-# R1 起：以下目标和脚本由前述阶段新增。
+# Rust 默认后端：格式、静态检查、单元与私有夹具、构建和契约。
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --all-targets
-rust_out=$(nix build --no-link --print-out-paths .#helper-rust)
+cargo clippy --offline --locked --all-targets -- -D warnings
+cargo test --offline --locked --all-targets -- --include-ignored
+rust_out=$(nix build --offline --no-link --print-out-paths .#default)
 node tests/native-contract.mjs "$rust_out/bin/dsh-cua-atspi"
 
 # Node 24；需要同一份已打补丁的 rc.2 共享模块和组装后的插件目录。
@@ -135,12 +130,21 @@ node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"
 node --expose-internals tests/integration.mjs "${PLUGIN_DIR:?}" "${FIXTURE_PID:?}"
 ```
 
-`tests/compat.mjs` 使用模拟通道，不证明 Rust helper 可用；`tests/test.mjs` 检查组装包，不接受裸 helper 目录；`tests/integration.mjs` 只覆盖部分真实路径。切换前还要在隔离环境补测纯视觉窗口、虚拟屏 Unicode、截图与坐标、取消和退出清理，并核实应用拒绝、系统输入拒绝和撤销后无副作用。无法验证的项保持未勾选。
+`tests/compat.mjs` 使用模拟通道，不证明 helper 可用；`tests/test.mjs` 检查组装包，不接受裸 helper 目录；`tests/integration.mjs` 只覆盖部分真实路径。真实切换验收还要在隔离环境补测纯视觉窗口、虚拟屏 Unicode、截图与坐标、取消和退出清理，并核实应用拒绝、系统输入拒绝和撤销后无副作用。无法验证的项保持未勾选。
 
-同机同夹具记录 Python 与 Rust 的冷启动、树遍历、截图延迟、预览 CPU/RSS 和退出残留，注明样本数与环境。性能数据用来定位回退，不替代功能与授权验收。完成标准是行为覆盖、资源正确释放、默认构建可交付且不再依赖 Python 后端，不是 Rust 测试数恰好等于旧测试数。
+同机同夹具记录冷启动、树遍历、截图延迟、预览 CPU/RSS 和退出残留，注明样本数与环境；历史 Python 数据只作对照，必要时从主分支临时检出。性能数据用来定位回退，不替代功能与授权验收。完成标准是行为覆盖、资源正确释放、默认构建可交付且不再依赖旧 Python 后端。
 
 ## 交接记录
 
 | 进度 | 已验证 | 下一步 / 阻塞 |
 | --- | --- | --- |
+| R7b 工作树切换、删除旧实现与源码重构（未提交） | Cargo 总包已改名为 `dsh-cua-linux-driver`，crate 导入同步为 `dsh_cua_linux_driver`，Nix `pname` 同为新名；Rust 源从 `src/rust` 迁至 `src/cua-driver`，Cargo 入口、Nix 构建 fileset 与文档同步。删除 `src/python` 全部旧实现、`helper.nix`、`pyproject.toml`、六个已替代的 Python unittest 及缓存；默认 flake 和 `default.nix` 现调用 `helper-rust.nix`，插件安装只复制 `src/index.js`。复测 `cargo fmt --all -- --check`、`cargo clippy --offline --locked -q --all-targets -- -D warnings`、`cargo build --offline --locked -q` 通过；`cargo test --offline --locked -q --all-targets -- --include-ignored` 62 项通过（库 56、二进制 3、私有 UI 集成 3），契约通过。`nix build --offline --no-link --print-out-paths 'path:.#default'` 成功，输出 `/nix/store/5lx44zsgdr7qy2yf4mxmzawjlankph0a-dsh-cua-linux-driver-0.3.0`；Nix release 库 50 通过/6 ignored、二进制 3 通过、installCheck 通过。构建源仅含 `Cargo.toml`、`Cargo.lock`、`src/cua-driver`，无 Python 文件；产物仍为两个包装脚本与两个 stripped ELF。`default.nix` 插件推导可求值（`dsh-cua-linux-0.3.0`），未用真实共享模块构建完整插件。 | 改动尚未提交或推送；真实或隔离桌面的焦点、多输出、Portal、uinput、无 layer-shell、实际桌面拖动、视觉渲染、性能与完整有状态验收未执行。不得把工作树切换或离线构建通过当作完整 R7 验收。 |
+| TypeScript Host 接缝（未提交） | `src/index.js` 迁为 `src/index.ts`，编译为 ESM 的 `dist/index.js`；Rust 驱动和 `cargo test` 边界不变，Node 验收测试保留 `.mjs`。TypeScript 6.0.3 由 `nix/typescript.nix` 固定到官方 npm 包哈希并暴露为 flake 包，`nix run --offline path:.#typescript -- --noEmit -p tsconfig.json` 通过；`nix/default.nix` 在构建阶段用该编译器生成产物且仅安装 `dist/index.js`。用 npm 发布的 rc.2 共享包及其依赖作为 provider，Nix 插件构建和 installCheck 通过，输出 `/nix/store/ac3bayyi6bk3ilcgwzrjaiyzvnnb9g00-dsh-cua-linux-0.3.0`，随后离线构建复用成功。补丁后 Host 的 `node --expose-internals tests/compat.mjs` 通过，Nix helper 的 `node tests/native-contract.mjs ... --pending` 通过，`cargo fmt --all -- --check` 通过。 | 改动尚未提交或推送；真实桌面、Portal、uinput、拖动与视觉渲染验收仍未执行。`node-shims.d.ts` 只声明接缝用到的 Node 与可选 skills 接口，`skipLibCheck` 不深检上游声明文件内部；上游 DSH 包版本或导出变化时仍需同步类型与 peerDependencies。 |
+| Nix 模块目录收敛（未提交） | `helper-rust.nix`、`default.nix`、`typescript.nix` 迁入 `nix/`，根目录只保留 `flake.nix` 入口和 `flake.lock` 锁文件。模块内相对路径改为指向仓库根部的 Cargo 清单、Rust 源、TypeScript 接缝、locale、skills 和测试；flake 的 `packages.default`、`packages.helper-rust`、`packages.typescript`、`devShells.default` 与 `lib.mkBackend` 入口保持原有输出名。`nix flake show --offline path:.`、`nix build --offline path:.#default`（仍为 `/nix/store/5lx44zsgdr7qy2yf4mxmzawjlankph0a-dsh-cua-linux-driver-0.3.0`）、`nix run --offline path:.#typescript -- --version`（6.0.3）通过；用 rc.2 provider 执行 `nix build --offline --rebuild` 强制重跑插件编译和 installCheck，通过并得到 `/nix/store/ac3bayyi6bk3ilcgwzrjaiyzvnnb9g00-dsh-cua-linux-0.3.0`。 | 改动尚未提交或推送；真实桌面、Portal、uinput、拖动和视觉渲染验收仍未执行。`flake.lock` 未改内容，仍锁住原有 nixpkgs 输入。 |
+| aarch64-linux 构建目标（未提交） | `flake.nix` 改为 `x86_64-linux` 与 `aarch64-linux` 系统矩阵，为两个系统暴露 `packages.{default,helper-rust,typescript}` 与 `devShells.default`，保留 `lib.mkBackend` 接口；`nix/helper-rust.nix` 与 `nix/default.nix` 的 `meta.platforms` 均加入 `aarch64-linux`，helper 的 installCheck 仅在构建平台能运行目标二进制时启用。文档补充两个原生目标以及 `provider` 必须与目标架构匹配。验证：`nix flake check --offline --no-build --all-systems path:.` 通过并求出 aarch64 helper/typescript 推导（helper 的 `stdenv.hostPlatform.system` 为 `aarch64-linux`，`lib.mkBackend` 也能在 aarch64 包集合中求出插件推导）；x86_64 默认包输出不变，TypeScript 仍为 6.0.3。另用 `pkgsCross.aarch64-multiplatform` 的最小 Rust 构建交叉编译 `dsh-cua-atspi`，产物为 ARM aarch64 ELF，并通过 qemu-aarch64 运行 `node tests/native-contract.mjs --pending` 通过。 | 改动尚未提交或推送。本机为 x86_64 且没有 aarch64 原生 builder，未在原生 aarch64 环境完整构建包含所有 wrapper 运行时依赖的 flake 包，也未验证 aarch64 真实桌面、AT-SPI、Portal、uinput、拖动或视觉渲染；不要把交叉编译与模拟契约通过当作完整 aarch64 桌面验收。 |
+| QEMU aarch64 与非 Nix 发行版验证（未提交） | 在 x86_64 NixOS 主机利用 QEMU 11.1.2 用户态 binfmt 实际构建 aarch64 Nix 目标：`nix build --option extra-platforms aarch64-linux --option sandbox false path:.#packages.aarch64-linux.default` 完整编译并通过 installCheck，输出 `/nix/store/s7zgdm3y38z795s3yiig0dqaq0m7kvm8-dsh-cua-linux-driver-0.3.0`，两个二进制均为 ARM aarch64 ELF，另在主机用 Node 24 执行该产物 wrapper 的 `tests/native-contract.mjs --pending` 通过；以 aarch64 `pkgs` 和已验证的 rc.2 provider 调用 `lib.mkBackend` 也完整构建并通过 installCheck，产出 `/nix/store/7aja4m511z3f941fhzvrf8g685wzr5d4-dsh-cua-linux-0.3.0` 和 aarch64 TypeScript 6.0.3。`sandbox=false` 仅用于绕过本地 Nix 构建沙箱未挂载 `/run/binfmt` 的限制，不是表达式变更。非 Nix 环境使用官方 Ubuntu Base 26.04.1：arm64 根文件系统在 QEMU 中安装发行版 rustc/cargo 1.93.1、GCC 15.2 和官方 Node.js 24.22.3；`cargo build --locked --release` 成功（43m26s），两个产物为使用发行版 `/lib/ld-linux-aarch64.so.1` 的 ARM aarch64 ELF，离线契约 `node tests/native-contract.mjs target/release/dsh-cua-atspi --pending` 与安装布局的 `node tests/test.mjs /work/install` 均通过；npm 11.19.1 安装 TypeScript 6.0.3 与 `@deepseek-ai/dsh-cua@0.3.0-rc.2`（42 包）后，`tsc --noEmit` 和发出 `dist/index.js` 均通过，产物 SHA-256 `75d0c217d58311e621276f641a5332844c46dbad227c596eb990e231ae847fda` 与 Nix 编译的工作树 `dist/index.js` 相同。x86_64 Ubuntu 26.04.1 原生环境用同一 rustc/cargo 1.93.1、Node.js 24.22.3 完成 `cargo build --locked --release`（3m09s）和 `cargo test --locked --all-targets`（库 50 通过/6 ignored，主程序 3 通过，UI 主程序 0，私有 UI 集成 3 ignored；合计 53 通过、9 ignored）；TypeScript 6.0.3 类型检查与编译、安装布局插件加载和离线契约均通过。CONTEXT 增加非 Nix 开发构建命令。 | 改动尚未提交或推送；QEMU 与 Ubuntu 根文件系统验证均为用户态，不是原生 aarch64 硬件或完整 QEMU 系统虚拟机，也未覆盖真实桌面、AT-SPI、Portal、uinput、实际拖动或视觉渲染；`cargo test` 的 9 项 ignored 仍需私有/真实桌面环境。临时 Ubuntu 根文件系统、npm 依赖与日志已清理。 |
 | 计划基线 `7651eb7` | 评审时 101 项 Python 离线测试通过，另用模拟对象复现 A–E。未跑真实桌面集成。 | 从 R0a 开始。尚无 Rust 工程、候选 Nix 目标或独立契约脚本。 |
+| R0a / R1a 离线入口 | Nix Python 环境下 `PYTHONPATH=src/python python3 -B -m unittest discover -s tests` 通过 101 项；`node tests/native-contract.mjs <helper>` 对工作区 Python 临时启动器及 `target/debug/dsh-cua-atspi` 均通过。`cargo test --offline --locked` 通过 2 项，`cargo build --offline --locked`、Clippy 和 `nix-instantiate --parse flake.nix` 通过。 | [覆盖表](tests/fixtures/README.md) 仅有离线夹具；补有状态引用断言。新文件纳入 Git 后再验证 `nix build .#helper-rust`。未验证真实桌面，尚未实现运行中取消或任何设备后端。 |
+| R0a–R4b 的 Rust 候选进展 | 沙箱内 `cargo test --offline -q -- --include-ignored` 通过 32 项（29 项库测试和 3 项二进制测试，含私有 D-Bus、无头 Sway、Zenity 批准后启动/截图/输入，以及记录事件的假键盘鼠标）；`cargo clippy --offline -q --all-targets -- -D warnings`、`cargo build --offline -q` 和 `node tests/native-contract.mjs target/debug/dsh-cua-atspi --pending` 通过。主机环境已清理桌面变量并使用工作区 `target/cargo-home`；未访问真实 `/dev/uinput`、Portal 或桌面。 | 仍待做：完整有状态 Python/Rust 覆盖表、异常边界与对象复用、会话/打包验收、当前桌面真实焦点与多输出核验（沙箱无法验证）、UI 指示器和预览的 Rust 实现，以及 R7 切换前全部验收。不要把已编译或私有夹具通过视为真实桌面验收。 |
+| R0a–R6 的 Rust 候选进展（阶段记录） | `cargo fmt --all -- --check`、`cargo clippy --offline --locked -q --all-targets -- -D warnings`、`cargo build --offline --locked -q` 通过；`cargo test --offline --locked -q --all-targets -- --include-ignored` 通过 62 项（库 56、二进制 3、私有 UI 集成 3）；`node tests/native-contract.mjs target/debug/dsh-cua-atspi --pending` 通过。Rust UI 覆盖圆角/预乘绘制、指针波纹、窗口跟随、点击穿透区域、预览抓帧与缩放、标题栏移动/右下 grip 缩放与屏幕边界夹取、双语标签、JSONL 客户端、禁用与连续失败停启、守护进程崩溃后重生及关闭清理；私有 Sway 中以 grim 像素和假 grim/umbriel 验证，不接触真实桌面。虚拟屏补齐 Portal 配色偏好到浅/深背景、撤销开关、显式 GTK 主题优先、gsettings 解析、深色主题变体探测及 `GTK_THEME` 子进程传递；偏好测试仅用纯函数，不读取/操作真实桌面设置或 Portal。UI 翻译数据已复制为 Rust 自有的 [labels.json](src/cua-driver/ui/labels.json) 并由 Rust 模块直接嵌入，源码、构建输入与运行路径不引用或读取旧 Python 模块。 | 当时默认仍为 Python；后续工作树已切换默认并删除旧实现，如下一行候选打包记录属于切换前阶段。真机/隔离桌面验收、完整有状态覆盖与切换评估仍未完成。 |
+| R7a 候选打包（切换前阶段记录） | 用 `nix build --no-link --print-out-paths 'path:.#helper-rust'` 成功（首次在线填充缓存，随后相同 `--offline` 构建通过）；Nix 构建 release 库测试 50 通过、6 个需私有夹具的用例按预期 ignored，二进制 3 通过，`installCheckPhase` 及对输出再次运行 `node tests/native-contract.mjs "$out/bin/dsh-cua-atspi" --pending` 通过。当时构建源已确认仅含 Cargo 清单/锁、Rust 源树与测试入口，UI 翻译来自 Rust 自有 labels.json；产物仅 `bin/dsh-cua-atspi`、`bin/dsh-cua-ui`（注入 PATH、AT-SPI、GStreamer、XKB、字体等环境的包装脚本）与 `libexec/dsh-cua/` 中两个 stripped ELF。GStreamer 自身的传递闭包带 Python 文档缓存生成脚本，但不调用旧 `cua_linux` 模块。 | 真实桌面、真实 Portal、真实 uinput、无 layer-shell 宿主、实际桌面拖动、性能对比未完成。该阶段 R7a 打包检查通过，但完整 R7a/R7b 不勾选。 |

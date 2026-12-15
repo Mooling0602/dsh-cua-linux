@@ -1,6 +1,4 @@
-__pycache__/
-*.pyc
-*.egg-info/
-build/
-dist/
-.pytest_cache/
+/target/
+/node_modules/
+/dist/
+/.verify-provider*/

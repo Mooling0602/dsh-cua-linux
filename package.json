@@ -8,9 +8,13 @@
   "os": ["linux"],
   "dshLinux": { "windowCapture": true },
   "exports": {
-    ".": "./src/index.js",
+    ".": "./dist/index.js",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-cua": "0.3.0-rc.2"

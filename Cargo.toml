@@ -1,0 +1,35 @@
+[package]
+name = "dsh-cua-linux-driver"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/cua-driver/lib.rs"
+
+[[bin]]
+name = "dsh-cua-atspi"
+path = "src/cua-driver/main.rs"
+
+[[bin]]
+name = "dsh-cua-ui"
+path = "src/cua-driver/ui_main.rs"
+
+[dependencies]
+serde_json = "1"
+shlex = "2"
+libc = "0.2"
+sha2 = "0.10"
+base64 = "0.22"
+signal-hook = "0.3"
+zbus = "5"
+image = { version = "0.25", default-features = false, features = ["png"] }
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-scanner = "0.31"
+wayland-backend = "0.3"
+bitflags = "2"
+evdev = "0.13"
+fontdue = "0.9"

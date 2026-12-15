@@ -1,16 +1,18 @@
 # Maintaining dsh-cua-linux
 
-This is a downstream Computer Use provider for DeepSeek Harness (DSH) Desktop on x86_64 Linux. The current integration targets DSH `0.3.0-rc.2`. See the [user guide](README.md) for everyday use and the [compatibility guide](docs/compatibility.md) for the upstream blockers and patch checks.
+This is a downstream Computer Use provider for DeepSeek Harness (DSH) Desktop on x86_64 and aarch64 Linux. The current integration targets DSH `0.3.0-rc.2`. See the [user guide](README.md) for everyday use and the [compatibility guide](docs/compatibility.md) for the upstream blockers and patch checks.
 
 ## Packaging contract
 
 The default flake package builds the native helper, not Desktop. For a complete distribution, prepare a writable copy of `@deepseek-ai/dsh-cua` with its dependency links, run `node compat/apply.mjs /absolute/path/to/copy` once with Node 24, and give that same patched module to the built-in `ui-cua` plugin and the Linux provider. Separate copies will not share `CuaAccess`.
 
 ```nix
-pkgs.callPackage ./default.nix {
+pkgs.callPackage ./nix/default.nix {
   provider = cuaShared;
 }
 ```
+
+The flake exposes the Rust helper and TypeScript compiler for each system in `x86_64-linux` and `aarch64-linux`; both are native packages for the selected system, not x86_64 cross outputs. `lib.mkBackend` assembles the Host plugin from the caller's `pkgs` and `provider`. Select the package set matching the Desktop build and build `provider` for that same system. The TypeScript seam is architecture-independent, while the Rust helper and its wrapped runtime dependencies are target-specific.
 
 DSH `0.3.0-rc.2` retired the optional `@deepseek-ai/dsh-cua-bundle` and moved the CUA packages from `packages/experimental/` to `packages/computer-use/`. Computer Use is now a built-in `ui-cua` profile entry with an `enabled` switch that defaults to false. The stock Web composition in `@deepseek-ai/dsh-web-app/cua.patch.yml` inserts `ui-cua` and a `cua-runtime` group; the group mounts rows that inject `cuaEnabled` only while `ui-cua.enabled` is true.
 
@@ -28,15 +30,15 @@ Link the result as `@mooling0602/dsh-cua-linux` under the Desktop runtime's `nod
 
 Keep the row inside `cua-runtime` and keep `inject: [cuaEnabled]`. That is how the runtime group withdraws the provider and its tools when Computer Use is turned off. Enable `ui-cua` in the profile, or set `ui-cua.config.enabled` to true in the composition, before expecting the native provider to load. The `screenshotTimeoutMs` value shown above is optional; packaging sets it for this backend's visual provider.
 
-[default.nix](default.nix) assembles the Host plugin and links the helper from [helper.nix](helper.nix). The wrapper supplies Python with dbus-python, PyGObject, Pillow and pywayland, plus the native capture, input and virtual screen dependencies. Its install check loads the plugin and both locales, then exercises the helper without a display or session bus. AT-SPI must report unavailable in that environment.
+[nix/default.nix](nix/default.nix) assembles the Host plugin, compiles the TypeScript seam with the pinned compiler from [nix/typescript.nix](nix/typescript.nix), and links the Rust helper built by [nix/helper-rust.nix](nix/helper-rust.nix). That helper package compiles `dsh-cua-atspi` and the sibling `dsh-cua-ui` process from [src/cua-driver](src/cua-driver/), embeds its own translations from [src/cua-driver/ui/labels.json](src/cua-driver/ui/labels.json), and wraps both executables with the runtime tools and environment: `at-spi2-core`, `dbus`, GStreamer/PipeWire, `grim`, `umbriel`, `sway`, `libxkbcommon`/`xkeyboard-config`, fontconfig and a bundled CJK font. Its install check runs the offline native contract. The plugin install check loads the compiled plugin and both locales, then exercises the helper without a display or session bus; AT-SPI must report unavailable there. Only `dist/index.js` is installed; TypeScript sources, compiler and `node_modules` are build-time inputs.
 
-`pyproject.toml` also installs the helper as a normal Python package with a `dsh-cua-atspi` console script. A non-Nix launcher still has to provide the runtime variables that `helper.nix` sets (`PATH`, `GI_TYPELIB_PATH`, `GST_PLUGIN_SYSTEM_PATH_1_0`, `XKB_CONFIG_ROOT` and optionally `DSH_CUA_ATSPI_DATA`/`DSH_CUA_ATSPI_SERVICES`).
+The former Python implementation, its packaging metadata and its replaced unit tests have been removed. A non-Nix launcher must provide the runtime tools and variables set by the wrapper (`PATH`, `GST_PLUGIN_SYSTEM_PATH_1_0`, `XKB_CONFIG_ROOT`, `DSH_CUA_XKBCLI`, `DSH_CUA_ATSPI_DATA`, `DSH_CUA_ATSPI_SERVICES`, `DSH_CUA_RSVG_CONVERT`, and optionally `DSH_CUA_PREVIEW_FONT`/`DSH_CUA_UI_BIN`).
 
 ## Provider and application identity
 
-[src/index.js](src/index.js) registers the provider through `installCua`. DSH manages application consent, saved grants and revocation. The `ptc` preset exposes `cua_run_code`; compositions without a preset can use the raw `cua` tool. The provider does not require MCP or a persistent driver service.
+[src/index.ts](src/index.ts) registers the provider through `installCua` and compiles to `dist/index.js`. Type checking uses the upstream `CuaConfig`, `CuaBackend` and `installCua` types; [src/node-shims.d.ts](src/node-shims.d.ts) declares only the Node built-ins used here and the optional skills registry call. The compiler is TypeScript 6.0.3, pinned to the official npm tarball in [nix/typescript.nix](nix/typescript.nix). DSH manages application consent, saved grants and revocation. The `ptc` preset exposes `cua_run_code`; compositions without a preset can use the raw `cua` tool. The provider does not require MCP or a persistent driver service.
 
-The Python helper speaks the `NativeClient` JSONL protocol over a private channel. It discovers applications in two ways:
+The Rust helper speaks the `NativeClient` JSONL protocol over a private channel. It discovers applications in two ways:
 
 - **Accessibility:** GTK and Qt applications can expose elements through AT-SPI on Wayland and X11. Each handle is tied to the bus instance, unique peer, object path, PID and executable. Disconnecting invalidates handles, snapshots and frames. The helper can retry discovery and status once, but never replays input. Select the application again after a disconnect.
 - **Windows:** the compositor supplies windows for processes with no AT-SPI root. A process with only empty accessibility frames can also switch to window access when selected. These handles expose window descriptions and screenshots, not synthetic elements. Element actions return `UNSUPPORTED_OPERATION`.
@@ -45,7 +47,7 @@ A desktop entry matches an application through its exact id, `StartupWMClass`, o
 
 Use the `id` returned by `findApps`, not a title or a translated label. The desktop entry supplies a stable application name when available; document titles can change. The authorization prompt receives `applicationIcon`; the permission list uses `applicationIcons`. Both return small 64×64 PNG data URLs from `hicolor` or `pixmaps`, preferring the executable's Nix package. An entry that only ships `scalable/apps` artwork is rendered to PNG by `rsvg-convert` from `DSH_CUA_RSVG_CONVERT` under a time limit and without a base URI; without that renderer the candidate is skipped. Unresolved executables get generic artwork. Artwork is presentation, never proof of identity.
 
-The native helper and preview share [localized labels](src/python/cua_linux/labels.json). They use the process locale (`LC_ALL`, then `LC_MESSAGES`, then `LANG`) and fall back to English. The Host's plugin metadata is translated separately in [locale](locale/). Neither display text nor punctuation is part of the application ID.
+The native helper and preview embed their own [localized labels](src/cua-driver/ui/labels.json). They use the process locale (`LC_ALL`, then `LC_MESSAGES`, then `LANG`) and fall back to English. The Host's plugin metadata is translated separately in [locale](locale/). Neither display text nor punctuation is part of the application ID.
 
 The [Linux skill](skills/dsh-computer-use-linux.md) describes the object API. The helper also serves `permissionStatus` and `applicationIcons`. Use `getCapabilities` for the current method list. Availability flags do not prove that a particular window supports capture or that system input is approved.
 
@@ -89,10 +91,10 @@ For an accessible window, a default point click uses AT-SPI hit testing and invo
 
 Application access and permission to use the system mouse and keyboard are separate decisions. The shared desktop requires the user to enable system input requests and the caller to pass `useSystemInput: true` on **each** system input operation. A previous approval does not supply the flag. The backend cannot activate a window. Check focus before typing and read the result afterwards: dispatch does not prove that the intended application received the event.
 
-1. **`/dev/uinput`** is preferred on the shared desktop. The session user must already have permission to open it. The compositor sees a kernel input device, not an application-scoped action. Umbriel 1.0.0 ignores wlroots virtual pointer events, so the pointer needs this path there.
-2. **wlroots virtual devices** (`zwp_virtual_keyboard_v1` + `zwlr_virtual_pointer_v1`) through pywayland, with a keymap compiled by `xkbcli` from `xkeyboard-config`. Used when `/dev/uinput` is unavailable.
+1. **`/dev/uinput`** is the shared-desktop path. The Rust `evdev` driver creates virtual absolute pointer and keyboard devices only after target, frame and permission validation. The session user must already have permission to open the device. The device stays open across requests so held keys and buttons are released correctly. Umbriel 1.0.0 ignores wlroots virtual pointer events, so the pointer needs this path there.
+2. **wlroots virtual devices** are used inside the virtual screen only, through a persistent seat connection to its private Sway compositor and a keymap compiled by `xkbcli`. They never fall back to the host kernel seat.
 
-Without a usable channel the helper returns `UNSUPPORTED_OPERATION`. Pointer positioning additionally requires verified window placement from the compositor. The current shared desktop adapter uses Umbriel IPC. The virtual screen uses the Sway tree and its own wlroots devices, never the host's kernel seat.
+Without a usable channel the helper returns `UNSUPPORTED_OPERATION`. The current shared-desktop Rust path reports system input only when `/dev/uinput` can be opened; it has no host wlroots virtual-device fallback. Pointer positioning additionally requires verified window placement from the compositor. The current shared desktop adapter uses Umbriel IPC. The virtual screen uses the Sway tree and its own wlroots devices, never the host's kernel seat.
 
 Use printable US-layout ASCII for shared desktop `typeText`. The virtual keyboard can generate a Unicode keymap for each text. Clipboard paste is not supported. `pressKey` and `sendKeyEvent` accept printable US-ASCII characters, `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Insert`, `Space`, `Home`, `End`, `PageUp`, `PageDown`, the four `Arrow*` keys, `F1`–`F12`, and `Shift`/`Control`/`Alt`/`Meta` as modifiers.
 
@@ -109,37 +111,66 @@ Use printable US-layout ASCII for shared desktop `typeText`. The virtual keyboar
 | `DSH_CUA_INDICATOR`, `DSH_CUA_PREVIEW` | Set either to `0` to disable the corresponding surface. |
 | `DSH_CUA_PREVIEW_FONT` | Choose the preview title font. |
 | `DSH_CUA_DAEMON_LOG` | Save the indicator and preview processes' stderr to a file. |
+| `DSH_CUA_UI_BIN` | Override the sibling `dsh-cua-ui` executable, mainly for development and tests. |
+| `DSH_CUA_XKBCLI` | Override the `xkbcli` binary used to compile the virtual keyboard keymap. |
 
 ## Source layout
 
 The repository separates the Host plugin from the native helper:
 
 ```text
-src/index.js                         DSH plugin entry (installCua registration)
-src/python/cua_linux/
-  cli.py, desktop.py, world.py       JSONL loop, AT-SPI/visual provider, worlds
-  constants.py, errors.py, util.py   protocol constants and small helpers
-  input/                             uinput, wlroots virtual input, seat channels
-  capture/                           portal and compositor single-window capture
-  session/                           headless virtual screen
-  ui/                                indicator, preview and layer-shell overlay
-  protocols/                         generated pywayland protocol bindings
+src/index.ts                         DSH plugin entry source (installCua registration)
+src/node-shims.d.ts                  minimal Node and optional skills declarations for tsc
+src/cua-driver/
+  main.rs, runtime.rs                JSONL loop, limits, cancellation and routing
+  world.rs, apps.rs, launch.rs       worlds, handles, discovery, icons and launch
+  atspi.rs, tree.rs                  accessibility trees, snapshots and actions
+  capture.rs, visual.rs, portal.rs   verified/visual screenshots and Portal mode
+  input.rs, uinput.rs, seat.rs       input policy, uinput and virtual wlroots seat
+  session.rs                         private headless Sway, buses and cleanup
+  overlay.rs, ui/                    layer-shell indicator, preview and clients
+  ui/labels.json                     Rust-owned localized labels
+  ui_main.rs                         independent dsh-cua-ui entry point
 skills/                              the dsh-computer-use-linux skill
-tests/                               Python unit tests and opt-in JS tests
-helper.nix, default.nix              Nix wrapper and Host package assembly
-pyproject.toml                       standard Python package metadata
+Cargo.toml, Cargo.lock               Rust package and locked dependencies
+tests/                               native contract, fixtures, JS tests, Rust UI fixtures
+nix/helper-rust.nix                  Rust Nix wrapper and runtime environment
+nix/default.nix                      Host plugin assembly (lib.mkBackend)
+nix/typescript.nix                   pinned TypeScript 6.0.3 compiler
+flake.nix, flake.lock                flake entry point and locked inputs
+tests/*.mjs                          black-box Node tests kept independent of TS sources
 ```
 
-Run the helper directly with `PYTHONPATH=src/python python3 -m cua_linux`; the Nix wrapper does the same from an isolated interpreter with the runtime dependencies on `PATH`.
+`nix build .#default` builds the Rust helper; `lib.mkBackend` calls [nix/default.nix](nix/default.nix) to assemble the plugin around that helper and a supplied shared CUA module. For development, `cargo build --offline --locked` creates `target/debug/dsh-cua-atspi`; the Nix wrapper supplies the runtime dependencies on `PATH` and the environment listed above. The seam can be checked or built without npm by using the pinned toolchain: `nix run .#typescript -- --noEmit -p tsconfig.json` or `nix run .#typescript -- -p tsconfig.json`, which writes `dist/index.js`. The Nix plugin build performs that compilation itself.
+
+## Non-Nix development builds
+
+The Rust helper and TypeScript seam also build on a regular Linux distribution with a C linker and Node.js 24. This was verified on Ubuntu 26.04.1 for x86_64 and aarch64 with distribution `rustc`/`cargo` 1.93.1 and official Node.js 24.22.3. The TypeScript compiler and shared CUA types are build-time dependencies installed in the gitignored `node_modules`; they are not shipped in the Nix output.
+
+```sh
+cargo build --release --locked
+cargo test --locked --all-targets
+npm install --no-save --no-package-lock --ignore-scripts typescript@6.0.3 @deepseek-ai/dsh-cua@0.3.0-rc.2
+node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
+node ./node_modules/typescript/bin/tsc -p tsconfig.json
+```
+
+The release build creates `target/release/dsh-cua-atspi` and `target/release/dsh-cua-ui`. A non-Nix deployment still has to provide the native runtime dependencies and environment variables listed in [docs/compatibility.md](docs/compatibility.md); the Nix wrapper is what packages them into a closure.
 
 ## Offline checks
 
-Run these commands from the repository root with the helper's Python dependencies and a patched shared module. The Python suite mocks the virtual session. The compatibility test uses a mock native channel to exercise the real Host's Linux permission status and input approval paths. Neither needs a desktop session.
+Run these commands from the repository root with a patched shared module for the last command. The Rust suite mocks or uses private compositor/bus fixtures and does not touch the user's desktop. The compatibility test uses a mock native channel to exercise the real Host's Linux permission status and input approval paths.
 
 ```sh
-PYTHONPATH=src/python python3 -B -m unittest discover -s tests -p 'test_*.py'
+cargo fmt --all -- --check
+cargo clippy --offline --locked --all-targets -- -D warnings
+cargo test --offline --locked --all-targets
+node tests/native-contract.mjs target/debug/dsh-cua-atspi --pending
 node --expose-internals tests/compat.mjs /absolute/path/to/patched/dsh-cua
+nix run .#typescript -- --noEmit -p tsconfig.json
 ```
+
+The Node tests stay JavaScript ESM: they exercise the installed `dist/index.js`, generated bundle and Rust executable rather than importing TypeScript sources. Private Rust integration fixtures are opt-in with `cargo test --offline --locked --all-targets -- --include-ignored` in a sanitized environment with the required headless tools. Real-desktop focus, multi-output placement, real Portal/uinput, layer-shell-less hosts and visual theme rendering are not covered by these offline checks.
 
 ## Live integration test
 

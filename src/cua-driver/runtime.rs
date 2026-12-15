@@ -1,0 +1,164 @@
+//! Single request worker; the reader can interrupt it without owning device state.
+use super::{invalid, Config};
+use serde_json::Value;
+use std::io::{self, BufRead, Write};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc,
+};
+use std::time::{Duration, Instant};
+
+pub type Failure = (&'static str, &'static str);
+pub type Result<T> = std::result::Result<T, Failure>;
+
+pub struct Request {
+    pub frame: Value,
+    cancelled: Arc<AtomicBool>,
+    stopping: Arc<AtomicBool>,
+    deadline: Instant,
+}
+
+impl Request {
+    pub fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Acquire) || self.stopping.load(Ordering::Acquire) {
+            Err((
+                "NATIVE_CANCELLED",
+                "Request interrupted; inspect fresh state",
+            ))
+        } else if Instant::now() >= self.deadline {
+            Err(("NATIVE_TIMEOUT", "Request timed out; inspect fresh state"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn read(
+    input: impl BufRead,
+    tx: mpsc::SyncSender<Request>,
+    stop: Arc<AtomicBool>,
+    config: Config,
+) -> io::Result<()> {
+    let mut active: Option<(String, Arc<AtomicBool>)> = None;
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let frame: Value =
+            serde_json::from_str(&line).map_err(|_| invalid("invalid JSON frame"))?;
+        if frame["type"] == "cancel" {
+            if let Some((id, flag)) = &active {
+                if frame["id"].is_null() || frame["id"] == *id {
+                    flag.store(true, Ordering::Release);
+                }
+            }
+            continue;
+        }
+        let id = frame["id"]
+            .as_str()
+            .ok_or_else(|| invalid("missing request id"))?;
+        if active
+            .as_ref()
+            .is_some_and(|(_, flag)| Arc::strong_count(flag) > 1)
+        {
+            return Err(invalid("overlapping requests"));
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        active = Some((id.to_owned(), cancelled.clone()));
+        let ms = match frame["method"].as_str() {
+            Some("screenshot") => config.capture_ms,
+            Some("launchApp") => config.ax_ms.min(25_000),
+            _ => config.ax_ms,
+        };
+        let deadline = Instant::now()
+            .checked_add(Duration::from_millis(ms))
+            .ok_or_else(|| invalid("invalid timeout"))?;
+        tx.send(Request {
+            frame,
+            cancelled,
+            stopping: stop.clone(),
+            deadline,
+        })
+        .map_err(|_| invalid("worker stopped"))?;
+    }
+    Ok(())
+}
+
+pub fn run(
+    input: impl BufRead + Send + 'static,
+    mut output: impl Write,
+    config: Config,
+    stop: Arc<AtomicBool>,
+    mut dispatch: impl FnMut(Option<&Request>) -> Result<Value>,
+) -> io::Result<()> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let stopping = stop.clone();
+    let reader = std::thread::spawn(move || {
+        let result = read(input, tx, stopping.clone(), config);
+        stopping.store(true, Ordering::Release);
+        result
+    });
+    loop {
+        let request = match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(request) => request,
+            Err(mpsc::RecvTimeoutError::Timeout) if stop.load(Ordering::Acquire) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = dispatch(None);
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return reader.join().map_err(|_| invalid("reader stopped"))?
+            }
+        };
+        let result = request.check().and_then(|_| dispatch(Some(&request)));
+        let bytes = super::reply(&request.frame, config.limit, request.check().and(result))?;
+        drop(request);
+        output.write_all(&bytes)?;
+        output.flush()?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufReader;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn interrupt_while_dispatching() {
+        let (mut host, worker) = UnixStream::pair().unwrap();
+        host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let (ready, started) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let config = Config::parse(&["5000".into(), "4096".into()]).unwrap();
+            run(
+                BufReader::new(worker.try_clone().unwrap()),
+                worker,
+                config,
+                Arc::default(),
+                |req| {
+                    let Some(req) = req else {
+                        return Ok(Value::Null);
+                    };
+                    ready.send(()).unwrap();
+                    loop {
+                        req.check()?;
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                },
+            )
+        });
+        host.write_all(b"{\"id\":\"one\",\"method\":\"block\",\"params\":{}}\n")
+            .unwrap();
+        started.recv_timeout(Duration::from_secs(1)).unwrap();
+        host.write_all(b"{\"id\":\"one\",\"type\":\"cancel\"}\n")
+            .unwrap();
+        let mut response = String::new();
+        BufReader::new(&host).read_line(&mut response).unwrap();
+        let value: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(value["error"]["code"], "NATIVE_CANCELLED");
+        drop(host);
+        thread.join().unwrap().unwrap();
+    }
+}
