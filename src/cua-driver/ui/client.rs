@@ -550,4 +550,57 @@ mod tests {
         panel.screen();
         assert_eq!(read_event(&mut right), json!({"kind":"screen"}));
     }
+
+    #[test]
+    fn closing_preview_kills_and_reaps_a_daemon_ignoring_sigterm() {
+        let _guard = crate::ui::ENV_LOCK.lock().unwrap();
+        let env = Env::new(&["DSH_CUA_PREVIEW"]);
+        env.set("DSH_CUA_PREVIEW", None);
+        let uuid = format!("dsh-cua-preview-close-{}", std::process::id());
+        let ready = env::temp_dir().join(format!("{uuid}.ready"));
+        let _ = fs::remove_file(&ready);
+        let child = Command::new("sh")
+            .args([
+                "-c",
+                "trap '' TERM; printf ready > \"$1\"; while :; do :; done",
+                "sh",
+                ready.to_str().unwrap(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let started = Instant::now();
+        while !ready.exists() {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "preview fixture did not install its signal handler"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let _ = fs::remove_file(&ready);
+        let path = env::temp_dir().join(format!("{uuid}.sock"));
+        fs::write(&path, b"").unwrap();
+        let mut panel = Preview::new();
+        panel.process = Some(child);
+        panel.path = Some(path.clone());
+        panel.display = Some("test".into());
+
+        let started = Instant::now();
+        panel.close();
+
+        assert!(
+            started.elapsed() >= Duration::from_millis(900),
+            "close must wait for the grace period before escalating to SIGKILL"
+        );
+        assert!(panel.process.is_none());
+        assert!(!path.exists());
+        // SAFETY: probe only the pid of the child this test just reaped.
+        let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+        assert!(!alive, "preview child {pid} survived close");
+        let error = io::Error::last_os_error();
+        assert_eq!(error.raw_os_error(), Some(libc::ESRCH));
+    }
 }

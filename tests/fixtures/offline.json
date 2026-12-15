@@ -6,5 +6,6 @@
   ["click", {"x":0,"y":0}, "APP_ACCESS_REQUIRED"],
   ["pressKey", {"key":"a"}, "APP_ACCESS_REQUIRED"],
   ["launchApp", {"appHandle":"unowned"}, "APP_ACCESS_REQUIRED"],
+  ["activate", {"appHandle":"unowned"}, "APP_ACCESS_REQUIRED"],
   ["unknownOperation", {}, "UNSUPPORTED_OPERATION"]
 ]

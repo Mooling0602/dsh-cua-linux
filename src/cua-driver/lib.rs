@@ -2,6 +2,7 @@ pub mod apps;
 pub mod artwork;
 pub mod atspi;
 pub mod capture;
+pub mod focus;
 pub mod input;
 pub mod launch;
 pub mod overlay;

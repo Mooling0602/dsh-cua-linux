@@ -207,7 +207,9 @@ mod tests {
                 1 << 20,
                 &check,
             )
-            .unwrap_or_else(|| crate::tree::operation(&mut worlds, "getState", &p, &check))
+            .unwrap_or_else(|| {
+                crate::tree::operation(&mut worlds, screen.as_ref(), "getState", &p, &check)
+            })
             .unwrap();
             if state["windows"][0]["isOnScreen"] == true
                 && state["windows"][0]["bounds"]["width"]

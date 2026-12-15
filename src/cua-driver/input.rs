@@ -483,13 +483,14 @@ fn route_current(
     match &app.target {
         Target::Visual { .. } => {
             let pid = visual::verify(&app.target)?;
-            if pointer_needed {
-                let f = frame.as_ref().ok_or(capture::REQUIRED)?;
-                let wanted = if !p["windowId"].is_null() {
-                    p["windowId"].as_str().ok_or(capture::CHANGED)?
-                } else {
-                    f.window.as_str()
-                };
+            let wanted = if !p["windowId"].is_null() {
+                Some(p["windowId"].as_str().ok_or(capture::CHANGED)?)
+            } else if pointer_needed {
+                Some(frame.as_ref().ok_or(capture::REQUIRED)?.window.as_str())
+            } else {
+                None
+            };
+            if let Some(wanted) = wanted {
                 let mut found = capture::windows(check)?
                     .into_iter()
                     .filter(|r| r.pid == pid)
@@ -516,13 +517,14 @@ fn route_current(
             if bus.identity(peer) != Some((*pid, executable.clone())) {
                 return Err(LOST);
             }
-            if pointer_needed {
-                let f = frame.as_ref().ok_or(capture::REQUIRED)?;
-                let wanted = if !p["windowId"].is_null() {
-                    p["windowId"].as_str().ok_or(capture::CHANGED)?
-                } else {
-                    f.window.as_str()
-                };
+            let wanted = if !p["windowId"].is_null() {
+                Some(p["windowId"].as_str().ok_or(capture::CHANGED)?)
+            } else if pointer_needed {
+                Some(frame.as_ref().ok_or(capture::REQUIRED)?.window.as_str())
+            } else {
+                None
+            };
+            if let Some(wanted) = wanted {
                 let rows = tree::window_rows(bus, peer, &app.name, check)?;
                 let mut matching = rows.iter().filter(|r| r["windowId"] == wanted);
                 let row = matching
@@ -551,7 +553,18 @@ fn route_current(
         }
         Target::Pending { .. } => return Err(ACCESS),
     }
-    let pointer = if let Some((row, placement)) = &target {
+    let pid = match &app.target {
+        Target::Atspi { pid, .. } | Target::Visual { pid, .. } => *pid,
+        Target::Pending { .. } => return Err(ACCESS),
+    };
+    crate::focus::require_foreground(
+        pid,
+        target.as_ref().map(|(_, placement)| placement.id.as_str()),
+        check,
+    )?;
+    let pointer = if !pointer_needed {
+        None
+    } else if let Some((row, placement)) = &target {
         let f = frame.as_ref().ok_or(capture::REQUIRED)?;
         if f.world != world
             || row["windowId"] != f.window.as_str()

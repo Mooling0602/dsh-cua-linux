@@ -493,7 +493,9 @@ pub fn screenshot(
     }
     let placement = capture::resolve(&source.windows(check)?, *pid, &row)?;
     let bytes = source.capture(&placement, limit, check)?;
-    let result = capture::screenshot(&bytes, &row)?;
+    let mut captured = row.clone();
+    captured["bounds"] = placement.bounds();
+    let result = capture::screenshot(&bytes, &captured)?;
     let again = locate()?;
     let after = capture::resolve(&source.windows(check)?, *pid, &again)?;
     if row != again || after != placement {
@@ -511,12 +513,14 @@ pub fn screenshot(
 
 pub fn operation<F>(
     worlds: &mut Worlds<Bus, Snapshot, F>,
+    session: Option<&crate::session::Session>,
     method: &str,
     p: &Value,
     check: Check<'_>,
 ) -> Result<Value, Failure> {
     let handle = p["appHandle"].as_str().ok_or(ACCESS)?;
     let world = worlds.owner(handle).ok_or(ACCESS)?;
+    let world_id = world.id();
     let (bus, app) = world.resolve(handle).ok_or(ACCESS)?;
     if method == "getState" {
         app.snapshot = None;
@@ -536,7 +540,7 @@ pub fn operation<F>(
         return Err(LOST);
     }
     let client = Client { bus, peer, check };
-    match method {
+    let mut result = match method {
         "listWindows" => Ok(Value::Array(
             client
                 .windows(&app.name)?
@@ -557,6 +561,38 @@ pub fn operation<F>(
             "UNSUPPORTED_OPERATION",
             "Unsupported accessibility operation",
         )),
+    }?;
+    if matches!(method, "listWindows" | "getState") {
+        use crate::{capture, world::WorldId};
+        let placements = match world_id {
+            WorldId::CurrentDesktop => capture::windows(check).ok(),
+            WorldId::VirtualScreen => {
+                session.and_then(|session| crate::visual::Source::windows(session, check).ok())
+            }
+        };
+        if let Some(placements) = placements {
+            align_bounds(&mut result, *pid, &placements);
+        }
+    }
+    Ok(result)
+}
+
+/// AT-SPI reports window-local origins under Wayland. When the native surface
+/// is unambiguous, expose its real global layout while keeping the raw extents
+/// for frame validation. Ambiguous or unavailable placements stay untouched.
+fn align_bounds(result: &mut Value, pid: u32, placements: &[crate::capture::Placement]) {
+    let rows = match result {
+        Value::Array(rows) => rows.as_mut_slice(),
+        Value::Object(object) => match object.get_mut("windows") {
+            Some(Value::Array(rows)) => rows.as_mut_slice(),
+            _ => return,
+        },
+        _ => return,
+    };
+    for row in rows {
+        if let Some(placement) = crate::capture::placement_for(placements, pid, row) {
+            row["bounds"] = placement.bounds();
+        }
     }
 }
 
@@ -577,5 +613,40 @@ mod tests {
                 "_action2"
             ]
         );
+    }
+    #[test]
+    fn exposes_global_layout_only_for_an_unambiguous_placement() {
+        use crate::capture::Placement;
+        use serde_json::json;
+        let placement = |id: &str, x: i32| Placement {
+            id: id.into(),
+            pid: 7,
+            title: "Editor".into(),
+            app: "kde".into(),
+            x,
+            y: 40,
+            width: 843,
+            height: 914,
+            visible: true,
+            native: true,
+        };
+        let row = json!({
+            "windowId": "w", "title": "Editor", "appName": "KWrite",
+            "bounds": {"x": 0, "y": 0, "width": 843, "height": 914}
+        });
+        let mut list = json!([row.clone()]);
+        super::align_bounds(&mut list, 7, &[placement("native", 857)]);
+        assert_eq!(
+            list[0]["bounds"],
+            json!({"x": 857, "y": 40, "width": 843, "height": 914})
+        );
+
+        let mut state = json!({"windows": [row.clone()]});
+        super::align_bounds(
+            &mut state,
+            7,
+            &[placement("first", 857), placement("second", 900)],
+        );
+        assert_eq!(state["windows"][0]["bounds"], row["bounds"]);
     }
 }

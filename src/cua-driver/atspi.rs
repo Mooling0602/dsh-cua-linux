@@ -349,7 +349,7 @@ mod tests {
             .select(row.target, row.name, &row.id)
             .unwrap();
         let mut call =
-            |method, p: &serde_json::Value| operation(&mut worlds, method, p, &|| Ok(()));
+            |method, p: &serde_json::Value| operation(&mut worlds, None, method, p, &|| Ok(()));
         let mut p = json!({"appHandle":handle,"details":true});
         let windows = call("listWindows", &p).unwrap();
         assert_eq!(windows.as_array().unwrap().len(), 1);
@@ -389,7 +389,7 @@ mod tests {
         wrong["windowId"] = json!("wrong");
         assert_eq!(center(&wrong).unwrap_err().0, "STALE_SNAPSHOT");
         let mut call =
-            |method, p: &serde_json::Value| operation(&mut worlds, method, p, &|| Ok(()));
+            |method, p: &serde_json::Value| operation(&mut worlds, None, method, p, &|| Ok(()));
         assert_eq!(call("invoke", &wrong).unwrap_err().0, "STALE_SNAPSHOT");
         assert_eq!(call("getState", &wrong).unwrap_err().0, "WINDOW_NOT_FOUND");
         assert_eq!(call("invoke", &p).unwrap_err().0, "STALE_SNAPSHOT");

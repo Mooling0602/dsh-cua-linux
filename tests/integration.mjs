@@ -107,6 +107,7 @@ async function exercise(ctx) {
   assert.equal(caps.platform, 'linux')
   assert.equal(caps.systemInput, false)
   assert(caps.methods.includes('screenshot'))
+  assert(caps.methods.includes('activate'))
   assert.equal(caps.permissions.screenRecording, status.screenRecording)
   const apps = NativeAppsResult.parse(await call(first.agent, 'listApps'))
   assert(apps.some(app => app.pid === Number(selector)), `Fixture PID ${selector} not in listApps`)

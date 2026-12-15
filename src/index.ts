@@ -22,14 +22,14 @@ export const name = 'cua-linux'
 export const inject = ['computerUse', 'tools', 'systemPrompt', 'subprocess', 'agents']
 export const Config = CuaConfig
 
-const baseMethods = ['getCapabilities', 'listApps', 'findApps', 'getApp', 'listWindows', 'getState',
-  'listActions', 'getActionSchema', 'performAction', 'invoke', 'click', 'setValue', 'screenshot']
+const baseMethods = ['getCapabilities', 'listApps', 'findApps', 'getApp', 'activate', 'listWindows',
+  'getState', 'listActions', 'getActionSchema', 'performAction', 'invoke', 'click', 'setValue', 'screenshot']
 const inputMethods = ['mouseMove', 'toggleMouse', 'typeText', 'pressKey', 'sendKeyEvent']
 const skillName = 'dsh-computer-use-linux'
 const notes = (methods: readonly string[]): string => `Linux: only ${methods.join(', ')} are available. Load ${skillName} before driving applications.
 Check the screen label (Current Desktop / 当前桌面 or Virtual Screen / 虚拟屏) and isRunning in findApps, then select by id. Selecting a stopped app launches it on the Virtual Screen, which shares the user's files but not its input devices.
 Prefer AT-SPI elements from getAccessibilityTree. Without a tree, use getScreenshot and coordinate clicks. Take a fresh screenshot of the same window before each point operation. Recheck after changes; trees are full, not diffs.
-On the Current Desktop, pointer and keyboard injection requires the user's system input setting and useSystemInput: true on every call. Use typeText(text, { useSystemInput: true }) for printable ASCII. On the Virtual Screen omit the flag; typeText accepts Unicode. No foreground switching or clipboard paste.`
+On the Current Desktop, app.activate() focuses a window in an Umbriel session. System pointer and keyboard injection requires the user's system input setting, useSystemInput: true on every call, and the target window already in the foreground; call app.activate() first when needed. Use typeText(text, { useSystemInput: true }) for printable ASCII. On the Virtual Screen omit the flag; typeText accepts Unicode and input follows that screen's focused window. Clipboard paste is not implemented.`
 
 // One private stream per Agent or permission query. NativeClient owns request
 // framing, deadlines, cancellation, cleanup and application handle lifetimes.

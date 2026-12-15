@@ -98,6 +98,7 @@ fn main() -> io::Result<()> {
         |request| {
             let Some(request) = request else {
                 if screen.as_mut().is_some_and(Session::finished) {
+                    ui.preview.close();
                     worlds.virtual_screen.invalidate();
                     screen = None;
                 }
@@ -122,6 +123,11 @@ fn main() -> io::Result<()> {
                         request.check()
                     })
                 }
+                (Some("activate"), Some(_)) => dsh_cua_linux_driver::focus::activate(
+                    &mut worlds,
+                    &request.frame["params"],
+                    &|| request.check(),
+                ),
                 (Some(method @ ("getCapabilities" | "permissionStatus")), Some(_)) => {
                     let mut result = dispatch(method)?;
                     if dsh_cua_linux_driver::atspi::roots(&mut worlds.current).is_some() {
@@ -131,8 +137,10 @@ fn main() -> io::Result<()> {
                             &mut result["permissions"]
                         };
                         permissions["accessibility"] = json!(true);
-                        permissions["systemInput"] =
-                            json!(dsh_cua_linux_driver::uinput::available());
+                        permissions["systemInput"] = json!(
+                            dsh_cua_linux_driver::uinput::available()
+                                && dsh_cua_linux_driver::capture::umbriel().is_some()
+                        );
                         permissions["screenRecording"] =
                             json!(if dsh_cua_linux_driver::portal::selected() {
                                 dsh_cua_linux_driver::portal::available()
@@ -159,17 +167,25 @@ fn main() -> io::Result<()> {
                     &|| request.check(),
                 )
                 .unwrap_or_else(|| {
-                    tree::operation(&mut worlds, method, &request.frame["params"], &|| {
-                        request.check()
-                    })
+                    tree::operation(
+                        &mut worlds,
+                        screen.as_ref(),
+                        method,
+                        &request.frame["params"],
+                        &|| request.check(),
+                    )
                 }),
                 (Some("click"), Some(_))
                     if request.frame["params"]["elementId"].is_string()
                         && request.frame["params"]["useSystemInput"] != true =>
                 {
-                    tree::operation(&mut worlds, "click", &request.frame["params"], &|| {
-                        request.check()
-                    })
+                    tree::operation(
+                        &mut worlds,
+                        screen.as_ref(),
+                        "click",
+                        &request.frame["params"],
+                        &|| request.check(),
+                    )
                 }
                 (
                     Some(

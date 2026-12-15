@@ -198,7 +198,7 @@ impl Placement {
     }
 }
 
-fn query(kind: &str, check: Check<'_>) -> Result<Vec<Value>, Failure> {
+fn query_value(kind: &str, check: Check<'_>) -> Result<Value, Failure> {
     let mut command = Command::new(umbriel().ok_or(UNSUPPORTED)?);
     let data = output(
         command.args([kind, "--json"]),
@@ -208,6 +208,53 @@ fn query(kind: &str, check: Check<'_>) -> Result<Vec<Value>, Failure> {
     )?;
     serde_json::from_slice(&data).map_err(|_| FAILED)
 }
+
+fn query(kind: &str, check: Check<'_>) -> Result<Vec<Value>, Failure> {
+    query_value(kind, check)?.as_array().cloned().ok_or(FAILED)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowFocus {
+    pub id: String,
+    pub pid: u32,
+}
+
+/// The window Umbriel currently reports as focused on the user's desktop.
+pub fn focused_window(check: Check<'_>) -> Result<Option<WindowFocus>, Failure> {
+    let value = query_value("focused-window", check)?;
+    let object = match value.as_object() {
+        Some(object) if !object.is_empty() => object,
+        _ => return Ok(None),
+    };
+    if object.get("focused").and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or(FAILED)?
+        .to_owned();
+    let pid = object
+        .get("pid")
+        .and_then(Value::as_u64)
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+        .ok_or(FAILED)?;
+    Ok(Some(WindowFocus { id, pid }))
+}
+
+/// Ask Umbriel to focus an exact window. Callers verify the new focus state.
+pub fn focus_window(id: &str, check: Check<'_>) -> Result<(), Failure> {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(FAILED);
+    }
+    let mut command = Command::new(umbriel().ok_or(UNSUPPORTED)?);
+    command.args(["msg", "window-focus", id]);
+    output(&mut command, 1 << 20, Duration::from_secs(2), check)?;
+    Ok(())
+}
+
 pub fn windows(check: Check<'_>) -> Result<Vec<Placement>, Failure> {
     let rows = query("windows", check)?;
     Ok(rows.iter().filter_map(Placement::parse).collect())
@@ -282,19 +329,24 @@ fn logical_outputs_reject_gaps() {
     );
 }
 
-pub fn resolve(rows: &[Placement], pid: u32, row: &Value) -> Result<Placement, Failure> {
+/// Match an accessibility window to one unambiguous, visible native surface.
+pub fn placement_for<'a>(rows: &'a [Placement], pid: u32, row: &Value) -> Option<&'a Placement> {
     let mut matches = rows.iter().filter(|r| {
         r.pid == pid
             && row["title"] == r.title
             && row["bounds"]["width"] == r.width
             && row["bounds"]["height"] == r.height
     });
-    let found = matches.next().ok_or(CHANGED)?;
+    let found = matches.next()?;
     if matches.next().is_some() {
-        return Err(CHANGED);
+        return None;
     }
-    found.verify()?;
-    Ok(found.clone())
+    found.verify().ok()?;
+    Some(found)
+}
+
+pub fn resolve(rows: &[Placement], pid: u32, row: &Value) -> Result<Placement, Failure> {
+    placement_for(rows, pid, row).cloned().ok_or(CHANGED)
 }
 
 pub fn grim(row: &Placement, limit: usize, check: Check<'_>) -> Result<Vec<u8>, Failure> {
@@ -310,6 +362,9 @@ pub fn grim(row: &Placement, limit: usize, check: Check<'_>) -> Result<Vec<u8>, 
     )
 }
 
+/// Encoded dimensions are screenshot pixels; `bounds` and `coordinateSpace`
+/// are the compositor-native window points in which this driver accepts input.
+/// The DSH Host scales screenshot pixels into those window points first.
 pub fn screenshot(bytes: &[u8], window: &Value) -> Result<Value, Failure> {
     let reader = || ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
     let (w, h) = reader().into_dimensions().map_err(|_| FAILED)?;
@@ -345,6 +400,8 @@ pub struct Frame {
     pub bounds: Value,
 }
 impl Frame {
+    /// Validate native window-point coordinates after the DSH Host has mapped
+    /// screenshot pixels or relative ratios into the window's native size.
     pub fn point(
         &self,
         params: &Value,
@@ -435,6 +492,55 @@ mod tests {
         assert_eq!(screenshot(&[0; 64], &window), Err(FAILED));
         window["bounds"]["height"] = json!(50);
         assert_eq!(screenshot(data.get_ref(), &window), Err(CHANGED));
+    }
+    #[test]
+    fn scaled_screenshot_keeps_native_window_points() {
+        let mut data = Cursor::new(vec![]);
+        image::RgbaImage::new(1240, 1344)
+            .write_to(&mut data, ImageFormat::Png)
+            .unwrap();
+        let bounds = json!({"x":857,"y":40,"width":843,"height":914});
+        let window = json!({"bounds":bounds.clone(),"windowId":"w"});
+        let result = screenshot(data.get_ref(), &window).unwrap();
+        assert_eq!(result["coordinateSpace"], "window-points");
+        assert_eq!(result["bounds"], bounds);
+        assert_eq!(result["pixelWidth"], 1240);
+        assert_eq!(result["pixelHeight"], 1344);
+
+        let placement = Placement {
+            id: "native".into(),
+            pid: 7,
+            title: "Editor".into(),
+            app: "kde".into(),
+            x: 857,
+            y: 40,
+            width: 843,
+            height: 914,
+            visible: true,
+            native: true,
+        };
+        let frame = Frame {
+            world: WorldId::CurrentDesktop,
+            window: "w".into(),
+            placement: placement.clone(),
+            bounds: bounds.clone(),
+        };
+        // The Host maps a screenshot pixel to native window points before
+        // dispatch; Frame::point validates those native coordinates.
+        let native_x = 620.0 * 843.0 / 1240.0;
+        let native_y = 672.0 * 914.0 / 1344.0;
+        let native = json!({"x":native_x,"y":native_y});
+        let (x, y) = frame
+            .point(&native, WorldId::CurrentDesktop, &placement, &bounds)
+            .unwrap();
+        assert!((x - (857.0 + native_x)).abs() < 1e-9);
+        assert!((y - (40.0 + native_y)).abs() < 1e-9);
+
+        let raw_pixel = json!({"x":1240.0,"y":672.0});
+        assert_eq!(
+            frame.point(&raw_pixel, WorldId::CurrentDesktop, &placement, &bounds),
+            Err(("INVALID_ARGUMENT", "Point outside the window"))
+        );
     }
     #[test]
     fn external_limits() {
