@@ -234,7 +234,7 @@ impl Drop for Annotations {
     }
 }
 
-/// Client for the floating preview panel of the virtual screen.
+/// Client for the compositor-managed Virtual Screen window.
 #[derive(Default)]
 pub struct Preview {
     disabled: bool,
@@ -275,7 +275,10 @@ impl Preview {
         if env::var_os("WAYLAND_DISPLAY").is_none_or(|value| value.is_empty()) {
             return;
         }
-        if self.running() && self.display.as_deref() == Some(display) {
+        // One offer per session. Respect the user closing the window, and do
+        // not repeatedly spawn a helper on unsupported compositors.
+        if self.display.as_deref() == Some(display) {
+            self.running();
             return;
         }
         self.close();

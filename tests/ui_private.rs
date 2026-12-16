@@ -1,9 +1,9 @@
-//! Private overlay daemon regressions. These only use headless Sway and fake
+//! Private UI daemon regressions. These only use headless Sway and fake
 //! grim fixtures; they never connect to the user's desktop.
 use dsh_cua_linux_driver::{
     capture,
     session::{Session, VirtualScreen},
-    ui::client::Annotations,
+    ui::client::{Annotations, Preview},
 };
 use image::{ImageFormat, Rgba, RgbaImage};
 use serde_json::{json, Value};
@@ -196,18 +196,40 @@ fn rgba(width: u32, height: u32, color: [u8; 4]) -> RgbaImage {
     RgbaImage::from_pixel(width, height, Rgba(color))
 }
 
+fn sway(host: &Session, command: &str) {
+    let out = host
+        .command("swaymsg")
+        .args(["-r", command])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{command}: {out:?}");
+    let replies: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        !replies.is_empty() && replies.iter().all(|v| v["success"] == true),
+        "{command}: {replies:?}"
+    );
+}
+
 #[test]
 #[ignore = "requires private headless Sway and fake grim fixtures"]
 fn preview_paints_captures_focuses_and_closes_on_private_sway() {
     let _serial = ENV_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let host = Session::start(&VirtualScreen::new(320, 240), &checked).unwrap();
+    let host = Session::start(&VirtualScreen::new(480, 360), &checked).unwrap();
+    sway(&host, "output HEADLESS-1 scale 1.5");
     let runtime = host.runtime().to_owned();
     let fakebin = runtime.join("fakebin");
     fs::create_dir(&fakebin).unwrap();
     fs::set_permissions(&fakebin, fs::Permissions::from_mode(0o700)).unwrap();
     let screen_png = runtime.join("screen.png");
     let window_png = runtime.join("window.png");
-    rgba(160, 90, [255, 0, 0, 255]).save(&screen_png).unwrap();
+    let mut screen = rgba(480, 270, [255, 0, 0, 255]);
+    // These physical-pixel stripes would disappear in a scale-1 intermediate.
+    for y in 0..270 {
+        for x in (100..200).step_by(2) {
+            screen.put_pixel(x, y, Rgba([0, 0, 255, 255]));
+        }
+    }
+    screen.save(&screen_png).unwrap();
     rgba(200, 100, [0, 255, 0, 255]).save(&window_png).unwrap();
     let env_log = runtime.join("grim-env.log");
     let region_log = runtime.join("grim-regions.log");
@@ -219,7 +241,7 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
              printf '%s\\n%s\\n%s\\n' \"$WAYLAND_DISPLAY\" \"$XDG_RUNTIME_DIR\" \"${{SWAYSOCK:-unset}}\" >> '{}'\n\
              printf '%s\\n' \"$2\" >> '{}'\n\
              case \"$2\" in\n\
-             '0,0 160x90') cat '{}' ;;\n\
+             '0,0 480x270') cat '{}' ;;\n\
              *) cat '{}' ;;\n\
              esac\n",
             env_log.display(),
@@ -239,20 +261,25 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
         .arg("preview")
         .arg("wayland-9")
         .arg(&virtual_runtime)
-        .arg("160")
-        .arg("90")
+        .arg("480")
+        .arg("270")
         .arg(&control)
         .env("PATH", env::join_paths(paths).unwrap());
     let mut guard = Guard(command.spawn().unwrap());
     let mut connection = connect_when_ready(&mut guard.0, &control);
     wait_for(&mut guard.0, "red virtual screen", || {
         let image = screenshot(&host);
-        let content = image.get_pixel(160, 120);
-        let strip = image.get_pixel(160, 40);
-        content[0] > 220 && content[1] < 30 && strip[0] > 10 && strip[2] > strip[0]
+        let content = image.get_pixel(240, 180);
+        content[0] > 220 && content[1] < 30
     });
+    let image = screenshot(&host);
+    assert_eq!(image.dimensions(), (480, 360));
+    assert!(
+        (110..190).all(|x| image.get_pixel(x, 180)[if x % 2 == 0 { 2 } else { 0 }] > 220),
+        "lost native pixels at scale 1.5"
+    );
     let text = fs::read_to_string(&region_log).unwrap();
-    assert!(text.lines().any(|line| line == "0,0 160x90"), "{text}");
+    assert!(text.lines().any(|line| line == "0,0 480x270"), "{text}");
     let seen = fs::read_to_string(&env_log).unwrap();
     let lines: Vec<&str> = seen.lines().collect();
     assert_eq!(
@@ -266,7 +293,7 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
     );
     wait_for(&mut guard.0, "focused green window", || {
         let image = screenshot(&host);
-        let content = image.get_pixel(160, 120);
+        let content = image.get_pixel(240, 180);
         content[1] > 220 && content[0] < 30 && content[2] < 30
     });
     wait_for(&mut guard.0, "targeted grim region", || {
@@ -277,8 +304,22 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
     send(&mut connection, json!({"kind":"screen"}));
     wait_for(&mut guard.0, "screen again", || {
         let image = screenshot(&host);
-        let content = image.get_pixel(160, 120);
+        let content = image.get_pixel(240, 180);
         content[0] > 220 && content[1] < 30
+    });
+    // A normal toplevel can be floated, resized, and left on another workspace.
+    sway(&host, "[app_id=\"^dsh-cua-preview$\"] floating enable, border none, resize set 180 130, move position 0 0");
+    wait_for(&mut guard.0, "viewport resize", || {
+        let image = screenshot(&host);
+        image.get_pixel(135, 100)[0] > 220 && is_black(image.get_pixel(400, 180))
+    });
+    sway(&host, "workspace 2");
+    wait_for(&mut guard.0, "preview stays on original workspace", || {
+        is_black(screenshot(&host).get_pixel(135, 100))
+    });
+    sway(&host, "workspace 1");
+    wait_for(&mut guard.0, "preview returns", || {
+        screenshot(&host).get_pixel(135, 100)[0] > 220
     });
     // SAFETY: the pid belongs to our direct child and has not been reaped.
     unsafe {
@@ -286,7 +327,48 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
     }
     wait_exit(&mut guard.0, "preview SIGTERM");
     assert!(!control.exists(), "preview left its control socket behind");
-    assert!(host.width == 320);
+    assert_eq!(host.width, 480);
+}
+
+#[test]
+#[ignore = "requires two private headless Sway sessions and grim"]
+fn preview_close_is_respected_until_the_session_ends() {
+    let _serial = ENV_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let host = Session::start(&VirtualScreen::new(320, 240), &checked).unwrap();
+    let source = Session::start(&VirtualScreen::new(320, 240), &checked).unwrap();
+    sway(&source, "output HEADLESS-1 bg #ff0000 solid_color");
+    let env = EnvGuard::new(&["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "DSH_CUA_UI_BIN"]);
+    env.set("XDG_RUNTIME_DIR", Some(host.runtime().as_os_str()));
+    env.set("WAYLAND_DISPLAY", Some(host.socket.as_os_str()));
+    env.set(
+        "DSH_CUA_UI_BIN",
+        Some(OsStr::new(env!("CARGO_BIN_EXE_dsh-cua-ui"))),
+    );
+    let mut panel = Preview::new(true);
+    let offer = |panel: &mut Preview| {
+        panel.start(
+            source.display().unwrap(),
+            source.runtime().to_str().unwrap(),
+            320,
+            240,
+        )
+    };
+    offer(&mut panel);
+    wait_for_screen(&host, "native preview", |img| {
+        img.get_pixel(160, 120)[0] > 220
+    });
+    sway(&host, "[app_id=\"^dsh-cua-preview$\"] kill");
+    wait_for_screen(&host, "closed preview", |img| {
+        !panel.running() && is_black(img.get_pixel(160, 120))
+    });
+    offer(&mut panel);
+    assert!(!panel.running(), "reopened despite user dismissal");
+    panel.close();
+    offer(&mut panel);
+    wait_for_screen(&host, "next session preview", |img| {
+        img.get_pixel(160, 120)[0] > 220
+    });
+    panel.close();
 }
 
 fn indicator_child() -> Option<u32> {

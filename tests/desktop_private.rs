@@ -796,6 +796,22 @@ fn private_headless_umbriel_activates_and_verifies_only_the_foreground_window() 
     if let Some(plugin) = env::var_os("DSH_CUA_TEST_PLUGIN") {
         desktop.exercise_plugin(Path::new(&plugin), alpha_pid);
     }
+    // Even with its source temporarily unavailable, the preview must be a
+    // managed window on the host, not a layer-shell object. Never use a real
+    // display as the source. Pixel and resize checks live in ui_private.
+    let mut preview = desktop.base_command(Path::new(env!("CARGO_BIN_EXE_dsh-cua-ui")));
+    preview
+        .env("WAYLAND_DISPLAY", &desktop.wayland_socket)
+        .args(["preview", "wayland-missing"])
+        .arg(&runtime)
+        .args(["1280", "720"]);
+    desktop.spawn("preview", preview);
+    wait_until("managed preview on Umbriel", Duration::from_secs(6), || {
+        desktop.ensure_running("preview");
+        backend_windows().ok()?.into_iter().find(|row| {
+            row.app_id.as_deref() == Some("dsh-cua-preview") && row.title.contains("1280×720")
+        })
+    });
     desktop.shutdown();
     assert!(
         !runtime.exists(),

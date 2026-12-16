@@ -20,6 +20,11 @@ pub const REQUIRED: Failure = (
 );
 pub const UNSUPPORTED: Failure = ("UNSUPPORTED_OPERATION", "No trusted window provider");
 pub const LIMIT: Failure = ("NATIVE_RESPONSE_LIMIT", "Image exceeds response limit");
+const INVALID_PNG: Failure = ("SCREENSHOT_FAILED", "Invalid or oversized screenshot PNG");
+const PNG_SIZE: Failure = (
+    "WINDOW_CHANGED",
+    "Screenshot PNG dimensions do not match the selected window's proportions",
+);
 
 /// Drain stdout in parallel. A descendant cannot keep the caller waiting on a pipe.
 pub fn output(
@@ -129,14 +134,26 @@ pub fn resolve(rows: &[Placement], pid: u32, row: &Value) -> Result<Placement, F
     placement_for(rows, pid, row).cloned().ok_or(CHANGED)
 }
 
+/// Both axes must agree on a single scale after rounding to the nearest pixel.
+/// A change on only one axis is a resize, not evidence of a different scale.
+pub(crate) fn matches_scaled_size((width, height): (u32, u32), (w, h): (u32, u32)) -> bool {
+    if width == 0 || height == 0 || w == 0 || h == 0 || w.cmp(&width) != h.cmp(&height) {
+        return false;
+    }
+    // The intervals (w ± 0.5) / width and (h ± 0.5) / height must overlap.
+    // Widen before doubling the cross product; no floating-point tolerance.
+    let [width, height, w, h] = [width, height, w, h].map(u128::from);
+    2 * (w * height).abs_diff(h * width) < width + height
+}
+
 /// Encoded dimensions are screenshot pixels; `bounds` and `coordinateSpace`
 /// are the compositor-native window points in which this driver accepts input.
 /// The DSH Host scales screenshot pixels into those window points first.
 pub fn screenshot(bytes: &[u8], window: &Value) -> Result<Value, Failure> {
     let reader = || ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
-    let (w, h) = reader().into_dimensions().map_err(|_| FAILED)?;
+    let (w, h) = reader().into_dimensions().map_err(|_| INVALID_PNG)?;
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 40_000_000 {
-        return Err(FAILED);
+        return Err(INVALID_PNG);
     }
     let width = window["bounds"]["width"]
         .as_u64()
@@ -146,14 +163,10 @@ pub fn screenshot(bytes: &[u8], window: &Value) -> Result<Value, Failure> {
         .as_u64()
         .and_then(|x| u32::try_from(x).ok())
         .ok_or(CHANGED)?;
-    if width == 0
-        || height == 0
-        || (u64::from(w) * u64::from(height)).abs_diff(u64::from(h) * u64::from(width))
-            > u64::from(width.max(height))
-    {
-        return Err(CHANGED);
+    if !matches_scaled_size((width, height), (w, h)) {
+        return Err(PNG_SIZE);
     }
-    reader().decode().map_err(|_| FAILED)?;
+    reader().decode().map_err(|_| INVALID_PNG)?;
     Ok(
         json!({"mimeType":"image/png","data":STANDARD.encode(bytes),"pixelWidth":w,"pixelHeight":h,"bounds":window["bounds"],"windowId":window["windowId"],"coordinateSpace":"window-points"}),
     )
@@ -256,9 +269,43 @@ mod tests {
             screenshot(data.get_ref(), &window).unwrap()["pixelWidth"],
             200
         );
-        assert_eq!(screenshot(&[0; 64], &window), Err(FAILED));
+        assert_eq!(screenshot(&[0; 64], &window), Err(INVALID_PNG));
         window["bounds"]["height"] = json!(50);
-        assert_eq!(screenshot(data.get_ref(), &window), Err(CHANGED));
+        assert_eq!(screenshot(data.get_ref(), &window), Err(PNG_SIZE));
+    }
+    #[test]
+    fn fractional_scale_requires_one_common_ratio() {
+        let logical = (843, 914);
+        for size in [
+            logical,
+            (1264, 1371),
+            (1265, 1371),
+            (1686, 1828),
+            (422, 457),
+        ] {
+            assert!(matches_scaled_size(logical, size), "{size:?}");
+        }
+        for size in [(1266, 1371), (1265, 1370), (843, 915), (844, 913), (0, 0)] {
+            assert!(!matches_scaled_size(logical, size), "{size:?}");
+        }
+        assert!(!matches_scaled_size((320, 200), (321, 200)));
+        assert!(!matches_scaled_size((0, 0), (0, 0)));
+        assert!(!matches_scaled_size((u32::MAX, 2), (u32::MAX - 1, 1)));
+    }
+    #[test]
+    fn fractional_png_keeps_rounded_pixels_and_logical_bounds() {
+        let mut data = Cursor::new(vec![]);
+        image::GrayImage::new(1265, 1371)
+            .write_to(&mut data, ImageFormat::Png)
+            .unwrap();
+        let mut window = json!({"bounds":{"x":857,"y":40,"width":843,"height":914},"windowId":"w"});
+        let result = screenshot(data.get_ref(), &window).unwrap();
+        assert_eq!(result["bounds"], window["bounds"]);
+        assert_eq!(result["pixelWidth"], 1265);
+        assert_eq!(result["pixelHeight"], 1371);
+        assert_eq!(result["coordinateSpace"], "window-points");
+        window["bounds"]["width"] = json!(842);
+        assert_eq!(screenshot(data.get_ref(), &window), Err(PNG_SIZE));
     }
     #[test]
     fn scaled_screenshot_keeps_native_window_points() {

@@ -92,7 +92,7 @@ Cargo 入口为根目录 `Cargo.toml`、`Cargo.lock`，库与二进制入口位�
 
 ### R6：指示器与预览
 
-- [ ] 移植 UI 与标注行为（Rust 实现在 [src/cua-driver/ui](src/cua-driver/ui/)，旧对照在 `main@7651eb7`）。翻译数据已归 Rust 自有，Wayland 使用 Rust 协议绑定。保留 layer-shell、点击穿透、指针提示、窗口跟随、缩放、拖动、预览帧率和关闭开关。测试无 layer-shell、UI 子进程崩溃、消息通道断开；主操作不可重复或被误报失败。
+- [ ] 移植 UI 与标注行为（Rust 实现在 [src/cua-driver/ui](src/cua-driver/ui/)，旧对照在 `main@7651eb7`）。翻译数据已归 Rust 自有，Wayland 使用 Rust 协议绑定。指示器保留 layer-shell、点击穿透和指针提示；预览改为普通顶层窗口，验证窗口跟随、缩放、拖动、帧率及关闭行为。测试无 layer-shell、UI 子进程崩溃、消息通道断开；主操作不可重复或被误报失败。
 
 ### R7：切换、验证和清理
 
@@ -144,6 +144,7 @@ node --expose-internals tests/integration.mjs "${PLUGIN_DIR:?}" "${FIXTURE_PID:?
 
 | 进度 | 已验证 | 下一步 / 阻塞 |
 | --- | --- | --- |
+| 2026-12-16：分数缩放、预览和授权指引（基线 `674258f`） | `cargo test --offline --locked -q --all-targets -- --include-ignored` 在隔离环境通过 71 项（63+3+1+4）。私有 Portal 模拟验证 843×914 → 1265×1371 可到达打开远端阶段，PNG 单测保留像素尺寸和逻辑边界，后置 AT-SPI 检查仍拒绝位移。私有 Umbriel 能枚举普通预览窗口，Sway 验证 1.5 倍缩放单像素条纹、浮动改尺寸、工作区和关闭行为。技能新增用户亲自授权建议和按需启用 AT-SPI 的命令。格式、严格 Clippy、两架构 flake 求值、x86_64 离线打包、安装检查、rc.2 Host 离屏集成及 Node 契约通过。 | 未安装、未改用户桌面。真实 Portal 流尺寸、PipeWire 取帧、实际桌面拖动手感仍须人工复测。平铺桌面可按 `dsh-cua-preview` 设置浮动规则，见[预览说明](CONTEXT.md#indicators-and-previews)。 |
 | 2026-12-16：当前桌面截图交由 Portal 授权 | 移除下行的临时 `capture` 开关，保留 DSH 应用授权。每次只请求一个窗口，不缓存授权或自动重试；Linux 截图默认超时改为 30 秒。私有总线模拟取消、拒绝、未说明原因的中止和超时关闭；打包 Host 在缺少 Portal 时仍能继续操作已授权的 AT-SPI 窗口。 | 不保证连续截图免弹窗。未在真实桌面测试 Portal 选窗或 PipeWire 取帧。 |
 | 2026-12-16：对齐官方插件配置 | 取代下行的临时环境变量白名单。`CuaConfigFields` 扩展截图、指示器、预览和虚拟屏设置，按连接写入 `hello.config`。`cargo test --offline --locked --all-targets -- --include-ignored` 在隔离环境下通过 72 项，含 rc.2 Host 在旧环境变量指定 Portal 时仍按 `capture: 'off'` 拒绝截图。格式、Clippy、Node 离线和模拟权限契约、两架构 flake 求值与 x86_64 插件安装检查通过。 | 插件与驱动须同时更新；迁移见 [运行设置](CONTEXT.md#runtime-settings)。未改运行中的插件、用户配置或真实桌面。 |
 | 2026-12-16：打包 rc.2 Host 离屏集成 | 运行中的 rc.2 仍加载旧版 Linux 插件。用同一份共享模块组装工作树插件，私有双窗口验证真实 Host 的发现、授权拒绝与允许、激活与重复激活、AT-SPI 编辑回读、过期快照拒绝和关闭。测试先复现 `DSH_CUA_CAPTURE=off` 被子进程过滤后仍尝试 Portal，再验证插件显式转发七项设置后直接拒绝截图。Nix 安装检查只依赖离线契约及其 JSON，修改私有夹具说明不再改变驱动推导。 | 未修改运行中的插件或用户配置。测试禁用真实系统输入和 Portal，只覆盖拒绝路径，不证明实际截图或内核输入可用。 |

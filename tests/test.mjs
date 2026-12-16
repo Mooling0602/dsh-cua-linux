@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -11,6 +12,11 @@ const peer = '@deepseek-ai/dsh-cua'
 assert.equal(local(`${peer}/package.json`).version, pkg.peerDependencies[peer])
 const plugin = await import(local.resolve(pkg.name))
 assert.equal(plugin.name, 'cua-linux')
+const skill = readFileSync(join(dir, 'skills/dsh-computer-use-linux.md'), 'utf8')
+assert.match(skill, /The user should operate Portal pickers/)
+assert.match(skill, /org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>'/)
+assert.match(skill, /exact window title and purpose/)
+assert.match(readFileSync(local.resolve(pkg.name), 'utf8'), /wait for the user rather than operate or bypass Portal/)
 assert.deepEqual(plugin.inject, ['computerUse', 'tools', 'systemPrompt', 'subprocess', 'agents'])
 const defaults = plugin.Config({})
 assert.equal(defaults.agentPreset, 'ptc')

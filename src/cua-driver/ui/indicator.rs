@@ -127,8 +127,8 @@ impl Indicator {
     pub fn new(socket_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let display_socket = host_socket().ok_or("no Wayland display for indicator")?;
         let mut overlay = Overlay::connect(&display_socket)?;
-        let frame = overlay.add_surface(1, 1, 0, 0, false)?;
-        let pointer = overlay.add_surface(POINTER_SIZE, POINTER_SIZE, 0, 0, false)?;
+        let frame = overlay.add_surface(1, 1, 0, 0)?;
+        let pointer = overlay.add_surface(POINTER_SIZE, POINTER_SIZE, 0, 0)?;
         remove_socket(socket_path);
         let server = UnixListener::bind(socket_path)?;
         fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))?;

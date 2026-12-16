@@ -1,9 +1,9 @@
-//! Click-through wlr layer-shell surfaces for annotations and the preview.
+//! Click-through wlr layer-shell surfaces for indicators only.
 //!
 //! This is intentionally independent from the input seat: UI surfaces never
 //! receive keyboard input, and a failure here must never fail a main request.
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fs::File,
     io,
     os::{
@@ -16,11 +16,8 @@ use std::{
 use wayland_client::{
     delegate_noop,
     globals::{registry_queue_init, GlobalListContents},
-    protocol::{
-        wl_buffer, wl_compositor, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-        wl_surface,
-    },
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+    protocol::{wl_buffer, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    Connection, Dispatch, EventQueue, QueueHandle,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, Layer},
@@ -46,14 +43,6 @@ impl From<io::Error> for Error {
     }
 }
 type Result<T> = std::result::Result<T, Error>;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum PointerEvent {
-    Enter(u32, f64, f64),
-    Leave(u32),
-    Motion(f64, f64),
-    Button(u32, bool),
-}
 
 struct Mapping {
     ptr: *mut u8,
@@ -101,7 +90,6 @@ struct Surface {
     file: Option<File>,
     width: u32,
     height: u32,
-    scale: u32,
     x: i32,
     y: i32,
     index: usize,
@@ -111,15 +99,13 @@ struct Surface {
     visible: bool,
 }
 
-pub struct State {
+struct State {
     compositor: wl_compositor::WlCompositor,
     shm: wl_shm::WlShm,
     shell: zwlr_layer_shell_v1::ZwlrLayerShellV1,
     qh: QueueHandle<State>,
     surfaces: HashMap<u32, Surface>,
-    focus: Option<u32>,
     next_id: u32,
-    pub events: VecDeque<PointerEvent>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
@@ -133,7 +119,6 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     ) {
     }
 }
-delegate_noop!(State: ignore wl_seat::WlSeat);
 delegate_noop!(State: ignore wl_region::WlRegion);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
@@ -170,72 +155,6 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, u32> for State {
             }
             zwlr_layer_surface_v1::Event::Closed => {
                 surface.closed = true;
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<wl_pointer::WlPointer, ()> for State {
-    fn event(
-        state: &mut Self,
-        _: &wl_pointer::WlPointer,
-        event: wl_pointer::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        use wl_pointer::Event as E;
-        match event {
-            E::Enter {
-                surface,
-                surface_x,
-                surface_y,
-                ..
-            } => {
-                let id = state
-                    .surfaces
-                    .iter()
-                    .find(|(_, s)| s.surface.id() == surface.id())
-                    .map(|(id, _)| *id);
-                state.focus = id;
-                if let Some(id) = id {
-                    state
-                        .events
-                        .push_back(PointerEvent::Enter(id, surface_x, surface_y));
-                }
-            }
-            E::Leave { surface, .. } => {
-                if let Some(id) = state
-                    .surfaces
-                    .iter()
-                    .find(|(_, s)| s.surface.id() == surface.id())
-                    .map(|(id, _)| *id)
-                {
-                    if state.focus == Some(id) {
-                        state.focus = None;
-                    }
-                    state.events.push_back(PointerEvent::Leave(id));
-                }
-            }
-            E::Motion {
-                surface_x,
-                surface_y,
-                ..
-            } => {
-                state
-                    .events
-                    .push_back(PointerEvent::Motion(surface_x, surface_y));
-            }
-            E::Button {
-                button,
-                state: pressed,
-                ..
-            } => {
-                state.events.push_back(PointerEvent::Button(
-                    button,
-                    pressed == wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed),
-                ));
             }
             _ => {}
         }
@@ -305,10 +224,7 @@ impl State {
         surface.mapping = Some(mapping);
         surface.file = Some(file);
         surface.index = 0;
-        surface.layer.set_size(
-            width.div_ceil(surface.scale),
-            height.div_ceil(surface.scale),
-        );
+        surface.layer.set_size(width, height);
         surface.layer.set_margin(surface.y, 0, 0, surface.x);
         Ok(())
     }
@@ -317,7 +233,7 @@ impl State {
 pub struct Overlay {
     connection: Connection,
     queue: EventQueue<State>,
-    pub state: State,
+    state: State,
 }
 
 impl Overlay {
@@ -339,20 +255,14 @@ impl Overlay {
         let shell: zwlr_layer_shell_v1::ZwlrLayerShellV1 = globals
             .bind(&qh, 1..=4, ())
             .map_err(|_| Error::Unsupported)?;
-        let mut state = State {
+        let state = State {
             compositor,
             shm,
             shell,
             qh,
             surfaces: HashMap::new(),
-            focus: None,
             next_id: 1,
-            events: VecDeque::new(),
         };
-        if let Ok(seat) = globals.bind::<wl_seat::WlSeat, _, _>(&state.qh, 1..=7, ()) {
-            let _pointer = seat.get_pointer(&state.qh, ());
-        }
-        let _ = &mut state;
         Ok(Self {
             connection,
             queue,
@@ -415,10 +325,6 @@ impl Overlay {
         }
         self.ack_pending();
     }
-
-    pub fn close(&mut self) {
-        self.state.events.clear();
-    }
 }
 
 impl Drop for Overlay {
@@ -440,35 +346,8 @@ impl Drop for Overlay {
 }
 
 impl Overlay {
-    /// Create a top-left anchored overlay surface. A negative width means a
-    /// click-through surface with an empty input region.
-    pub fn add_surface(
-        &mut self,
-        width: u32,
-        height: u32,
-        x: i32,
-        y: i32,
-        interactive: bool,
-    ) -> Result<u32> {
-        self.add_layer_surface(width, height, x, y, interactive, Layer::Overlay, 1)
-    }
-
-    /// Like `add_surface`, with an explicit layer and integer buffer scale.
-    /// `width` and `height` are logical surface dimensions.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_layer_surface(
-        &mut self,
-        width: u32,
-        height: u32,
-        x: i32,
-        y: i32,
-        interactive: bool,
-        layer_kind: Layer,
-        scale: u32,
-    ) -> Result<u32> {
-        if scale == 0 || scale > 8 {
-            return Err(Error::Size);
-        }
+    /// Top-left anchored indicator with an empty input region.
+    pub fn add_surface(&mut self, width: u32, height: u32, x: i32, y: i32) -> Result<u32> {
         let id = self.state.next_id;
         self.state.next_id += 1;
         let qh = self.state.qh.clone();
@@ -476,12 +355,8 @@ impl Overlay {
         let layer = self.state.shell.get_layer_surface(
             &surface,
             None,
-            layer_kind,
-            if interactive {
-                "dsh-cua-preview".into()
-            } else {
-                "dsh-cua-indicator".into()
-            },
+            Layer::Overlay,
+            "dsh-cua-indicator".into(),
             &qh,
             id,
         );
@@ -489,12 +364,8 @@ impl Overlay {
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.set_size(width.max(1), height.max(1));
-        surface.set_buffer_scale(scale as i32);
         layer.set_margin(y, 0, 0, x);
         let region = self.state.compositor.create_region(&qh, ());
-        if interactive {
-            region.add(0, 0, width as i32, height as i32);
-        }
         surface.set_input_region(Some(&region));
         self.state.surfaces.insert(
             id,
@@ -508,7 +379,6 @@ impl Overlay {
                 file: None,
                 width: width.max(1),
                 height: height.max(1),
-                scale,
                 x,
                 y,
                 index: 0,
@@ -611,21 +481,6 @@ impl Overlay {
         Ok(())
     }
 
-    /// Restrict pointer input to one rectangle; zero dimensions are click-through.
-    pub fn input_rect(&mut self, id: u32, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
-        let qh = self.state.qh.clone();
-        let region = self.state.compositor.create_region(&qh, ());
-        if width > 0 && height > 0 {
-            region.add(x, y, width, height);
-        }
-        let surface = self.state.surface(id)?;
-        surface.surface.set_input_region(Some(&region));
-        let previous = std::mem::replace(&mut surface.region, region);
-        surface.surface.commit();
-        previous.destroy();
-        Ok(())
-    }
-
     pub fn is_closed(&self, id: u32) -> bool {
         self.state
             .surfaces
@@ -661,7 +516,7 @@ mod tests {
         let screen = crate::session::VirtualScreen::new(320, 240);
         let session = crate::session::Session::start(&screen, &|| Ok(())).unwrap();
         let mut overlay = Overlay::connect(&session.socket).unwrap();
-        let id = overlay.add_surface(100, 60, 10, 20, false).unwrap();
+        let id = overlay.add_surface(100, 60, 10, 20).unwrap();
         let red = [255u8, 0, 0, 255].repeat(100 * 60);
         overlay
             .paint(id, 100, 60, &premultiplied_bgra(&red))

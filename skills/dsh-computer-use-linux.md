@@ -9,6 +9,31 @@ Check `cua.getCapabilities()` before acting. Application names are localized. Us
 
 Respect the user's choice of screen. If the target is ambiguous, ask before selecting an application.
 
+## Guide the user through system consent
+
+Before requesting a Current Desktop screenshot, use `app.getWindows()` to identify the target. Tell the user the application, exact window title and purpose **before** calling `window.getScreenshot()`, since the call may block while the picker is open. For example: “To check the document layout, please select ‘notes.txt — KWrite’ in the system picker and click Share if you agree. If it is missing or ambiguous, cancel.” Do not ask for the whole desktop or a different window.
+
+The user should operate Portal pickers and other system authorization dialogs. Wait for their decision. You should not select, approve, dismiss or bypass a prompt on their behalf, whether through CUA, accessibility actions, simulated input, scripts, shell commands, direct system APIs or external tools. A failed CUA operation is not a reason to automate the desktop with arbitrary code.
+
+`screenRecording` means the portal advertises window sharing, not that the user has granted it. Each screenshot can prompt again. After cancellation or denial, you should wait for explicit user permission before trying again. On timeout, an unexpected window or another failure, explain what happened rather than automatically reopening the prompt. Continue only with independently authorized CUA actions that do not require the refused access.
+
+## Enable AT-SPI without a settings panel
+
+Configuring an accessibility service at the user's request is different from answering a consent prompt. If accessibility is unavailable and the desktop has no graphical switch, you can help the user enable AT-SPI. Explain that this makes supported applications' accessibility trees available to local assistive tools and that the setting may persist. Use the logged-in user's graphical session, not `sudo`, a private bus or the Virtual Screen. With `at-spi2-core` and GLib's `gdbus` installed, check the current value first:
+
+```sh
+gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Get org.a11y.Status IsEnabled
+```
+
+If it returns `(<false>,)` and the user has authorized enabling accessibility, set `IsEnabled` to true. Requesting the address starts the bus on demand:
+
+```sh
+gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>'
+gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress
+```
+
+Repeat `Get` and check `cua.getCapabilities()` and `cua.findApps()` again. An address alone does not prove the registry or an application's accessibility bridge is running. If the service is missing, check the distribution's AT-SPI package and user-session D-Bus activation. Some applications need to be restarted with the user's agreement. To restore a previously disabled setting at the user's request, use the same `Set` command with `'<false>'`. Enabling AT-SPI does not grant DSH app access, Portal sharing or system input permission.
+
 ## Selecting and launching
 
 1. Use `cua.findApps(name)`. Check the screen and `isRunning` before selecting a match. Selecting a stopped application starts it on the Virtual Screen.
@@ -19,8 +44,6 @@ Respect the user's choice of screen. If the target is ambiguous, ask before sele
 ## AT-SPI applications
 
 Read `window.getAccessibilityTree()`. When it exposes controls, prefer `invoke` for a default action or `setValue` for editable text. Use `listActions` and `performAction` for other advertised actions. Element IDs belong to the latest observation. A default coordinate click uses accessibility hit testing and cannot activate canvas content without an action.
-
-On the Current Desktop, each screenshot can open the system window picker. `screenRecording` indicates that the portal advertises window sharing, not that the user has already granted it. Let the user choose the intended window. If they cancel or deny sharing, do not request it again without their permission. If the picker times out or is unavailable, report the limitation and use the authorized accessibility tree where possible. Do not assume a previous screenshot grants future access.
 
 ## Visual applications (no tree)
 

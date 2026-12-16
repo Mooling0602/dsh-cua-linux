@@ -37,6 +37,14 @@ const DENIED: Failure = (
     "Portal denied window sharing; do not retry without permission",
 );
 const TIMED_OUT: Failure = ("SCREENSHOT_TIMEOUT", "Desktop portal timed out");
+const INVALID_STREAM: Failure = (
+    "SCREENSHOT_FAILED",
+    "Portal did not return a single valid window stream",
+);
+const STREAM_SIZE: Failure = (
+    "WINDOW_CHANGED",
+    "Portal stream dimensions do not match the selected window's proportions",
+);
 type Props = HashMap<String, OwnedValue>;
 type Streams = Vec<(u32, Props)>;
 
@@ -68,9 +76,9 @@ pub fn available() -> bool {
 
 fn stream(mut streams: Streams, size: (i32, i32)) -> Result<u32, Failure> {
     if streams.len() != 1 {
-        return Err(FAILED);
+        return Err(INVALID_STREAM);
     }
-    let (node, mut props) = streams.pop().ok_or(FAILED)?;
+    let (node, mut props) = streams.pop().ok_or(INVALID_STREAM)?;
     if node == 0
         || node == u32::MAX
         || props
@@ -78,11 +86,17 @@ fn stream(mut streams: Streams, size: (i32, i32)) -> Result<u32, Failure> {
             .and_then(|v| u32::try_from(v).ok())
             != Some(WINDOW)
     {
-        return Err(FAILED);
+        return Err(INVALID_STREAM);
     }
+    // Portal compositor units can differ from AT-SPI points and PNG pixels.
+    // Check each independently against the selected window, not one another.
     if let Some(value) = props.remove("size") {
-        if <(i32, i32)>::try_from(value).ok() != Some(size) {
-            return Err(CHANGED);
+        let (w, h) = <(i32, i32)>::try_from(value).map_err(|_| STREAM_SIZE)?;
+        if w <= 0
+            || h <= 0
+            || !capture::matches_scaled_size((size.0 as u32, size.1 as u32), (w as u32, h as u32))
+        {
+            return Err(STREAM_SIZE);
         }
     }
     Ok(node)
@@ -258,8 +272,8 @@ pub fn capture(size: (i32, i32), limit: usize, check: Check<'_>) -> Result<Vec<u
     let session = OwnedObjectPath::try_from(handle).map_err(|_| FAILED)?;
     portal.request("SelectSources", Some(&session), &guard)?;
     let mut started = portal.request("Start", Some(&session), &guard)?;
-    let streams =
-        Streams::try_from(started.remove("streams").ok_or(FAILED)?).map_err(|_| FAILED)?;
+    let streams = Streams::try_from(started.remove("streams").ok_or(INVALID_STREAM)?)
+        .map_err(|_| INVALID_STREAM)?;
     let node = stream(streams, size)?;
     guard()?;
     let options: HashMap<&str, Value> = HashMap::new();
@@ -327,12 +341,31 @@ mod tests {
         };
         let size = (320, 200);
         assert_eq!(stream(vec![(7, props(2))], size), Ok(7));
-        assert_eq!(stream(vec![(7, props(1))], size), Err(FAILED));
+        assert_eq!(stream(vec![(7, props(1))], size), Err(INVALID_STREAM));
         assert_eq!(
             stream(vec![(7, props(2)), (8, props(2))], size),
-            Err(FAILED)
+            Err(INVALID_STREAM)
         );
-        assert_eq!(stream(vec![(7, props(2))], (321, 200)), Err(CHANGED));
-        assert_eq!(stream(vec![(0, props(2))], size), Err(FAILED));
+        assert_eq!(stream(vec![(7, props(2))], (321, 200)), Err(STREAM_SIZE));
+        assert_eq!(stream(vec![(0, props(2))], size), Err(INVALID_STREAM));
+    }
+
+    #[test]
+    fn fractional_window_stream_checks_optional_size() {
+        let logical = (843, 914);
+        let mut props = Props::from([("source_type".into(), OwnedValue::from(WINDOW))]);
+        assert_eq!(stream(vec![(7, props.clone())], logical), Ok(7));
+        let sized = |size: (i32, i32)| OwnedValue::try_from(Value::from(size)).unwrap();
+        props.insert("size".into(), sized((1265, 1371)));
+        assert_eq!(stream(vec![(7, props.clone())], logical), Ok(7));
+        for invalid in [
+            sized((1266, 1371)),
+            sized((0, 0)),
+            sized((-843, -914)),
+            OwnedValue::from(1u32),
+        ] {
+            props.insert("size".into(), invalid);
+            assert_eq!(stream(vec![(7, props.clone())], logical), Err(STREAM_SIZE));
+        }
     }
 }

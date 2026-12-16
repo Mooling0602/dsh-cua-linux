@@ -423,6 +423,31 @@ pub(crate) fn input_window(
         .ok_or(crate::capture::CHANGED)
 }
 
+/// Keep the full pre/post comparison: the picker may move or obscure the window.
+/// Return only the failing stage, never a window title or other AT-SPI contents.
+fn verify_portal_window(before: &Value, after: Result<Value, Failure>) -> Result<(), Failure> {
+    match after {
+        Err(("WINDOW_CHANGED", _)) => Err((
+            "WINDOW_CHANGED",
+            "AT-SPI window is no longer visible or unique after Portal capture",
+        )),
+        Err(("WINDOW_NOT_FOUND", _)) => Err((
+            "WINDOW_NOT_FOUND",
+            "AT-SPI could not locate the selected window after Portal capture",
+        )),
+        Err(error) => Err(error),
+        Ok(row) if row["bounds"] != before["bounds"] => Err((
+            "WINDOW_CHANGED",
+            "AT-SPI window bounds changed during Portal capture",
+        )),
+        Ok(row) if row != *before => Err((
+            "WINDOW_CHANGED",
+            "AT-SPI window details changed during Portal capture",
+        )),
+        Ok(_) => Ok(()),
+    }
+}
+
 pub fn screenshot(
     worlds: &mut Worlds<Bus, Snapshot, crate::capture::Frame>,
     session: Option<&crate::session::Session>,
@@ -483,9 +508,7 @@ pub fn screenshot(
         let bytes =
             crate::portal::capture((dimension("width")?, dimension("height")?), limit, check)?;
         let result = capture::screenshot(&bytes, &row)?;
-        if locate()? != row {
-            return Err(capture::CHANGED);
-        }
+        verify_portal_window(&row, locate())?;
         return Ok(result);
     }
     let session = session.ok_or(LOST)?;
@@ -596,6 +619,27 @@ fn align_bounds(result: &mut Value, pid: u32, placements: &[crate::capture::Plac
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn portal_rechecks_the_entire_window_after_capture() {
+        use super::verify_portal_window;
+        use serde_json::json;
+        let row = json!({"windowId":"w","title":"Private","bounds":{"x":857,"y":40,"width":843,"height":914}});
+        assert_eq!(verify_portal_window(&row, Ok(row.clone())), Ok(()));
+        let mut moved = row.clone();
+        moved["bounds"]["x"] = json!(1708);
+        let mut renamed = row.clone();
+        renamed["title"] = json!("Changed");
+        for after in [Ok(moved), Ok(renamed), Err(crate::capture::CHANGED)] {
+            let (code, message) = verify_portal_window(&row, after).unwrap_err();
+            assert_eq!(code, "WINDOW_CHANGED");
+            assert!(message.contains("AT-SPI") && !message.contains("Private"));
+        }
+        assert_eq!(
+            verify_portal_window(&row, Err(super::LOST)),
+            Err(super::LOST)
+        );
+    }
+
     #[test]
     fn names_reserve_later_aliases() {
         assert_eq!(

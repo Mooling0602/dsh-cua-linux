@@ -43,6 +43,7 @@ pub(super) fn exercise(desktop: &PrivateDesktop) {
         let mut monitor_only = true;
         let mut attempts = 0;
         let mut pending = None;
+        let mut opened_scaled_stream = false;
         for call in &mut calls {
             let call = call.unwrap();
             let header = call.header();
@@ -61,8 +62,22 @@ pub(super) fn exercise(desktop: &PrivateDesktop) {
             if method == "Close" {
                 assert_eq!(header.interface().unwrap().as_str(), REQUEST);
                 assert_eq!(Some(header.path().unwrap().as_str()), pending.as_deref());
+                assert!(opened_scaled_stream);
                 closed.send(attempts).unwrap();
                 return;
+            }
+            if method == "OpenPipeWireRemote" {
+                // The fractional stream passed validation. Stop before any media I/O.
+                assert_eq!(attempts, 4);
+                assert!(!opened_scaled_stream);
+                opened_scaled_stream = true;
+                bus.reply_error(
+                    &header,
+                    "org.freedesktop.portal.Error.NotAllowed",
+                    &"denied",
+                )
+                .unwrap();
+                continue;
             }
             let sender = header.sender().unwrap().as_str();
             let id = sender.trim_start_matches(':').replace('.', "_");
@@ -99,7 +114,16 @@ pub(super) fn exercise(desktop: &PrivateDesktop) {
                         .unwrap();
                         continue;
                     }
-                    code = attempts;
+                    if attempts == 4 {
+                        let props = HashMap::from([
+                            ("source_type", Value::from(2u32)),
+                            ("size", Value::from((1265i32, 1371i32))),
+                        ]);
+                        let streams = Value::from(vec![(7u32, props)]);
+                        data.insert("streams".into(), streams.try_into().unwrap());
+                    } else {
+                        code = attempts;
+                    }
                     let (_, _, opts): (OwnedObjectPath, String, Props) =
                         call.body().deserialize().unwrap();
                     opts
@@ -110,7 +134,7 @@ pub(super) fn exercise(desktop: &PrivateDesktop) {
             let path = format!("{PATH}/request/{id}/{token}");
             bus.reply(&header, &ObjectPath::try_from(path.as_str()).unwrap())
                 .unwrap();
-            if code == 4 {
+            if code == 5 {
                 pending = Some(path); // Simulate an unanswered picker.
             } else {
                 bus.emit_signal(
@@ -126,7 +150,7 @@ pub(super) fn exercise(desktop: &PrivateDesktop) {
     });
     let capture_error = || {
         let deadline = Instant::now() + Duration::from_secs(1);
-        portal::capture((400, 300), 4096, &|| {
+        portal::capture((843, 914), 4096, &|| {
             (Instant::now() < deadline)
                 .then_some(())
                 .ok_or(("NATIVE_TIMEOUT", "fixture deadline"))
@@ -143,7 +167,8 @@ pub(super) fn exercise(desktop: &PrivateDesktop) {
     assert_eq!(capture_error(), "SCREENSHOT_CANCELLED");
     assert_eq!(capture_error(), "SCREENSHOT_FAILED");
     assert_eq!(capture_error(), "PERMISSION_DENIED");
+    assert_eq!(capture_error(), "PERMISSION_DENIED", "fractional stream");
     assert_eq!(capture_error(), "NATIVE_TIMEOUT");
-    assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), 4);
+    assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), 5);
     worker.join().unwrap();
 }
