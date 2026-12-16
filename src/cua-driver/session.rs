@@ -20,12 +20,51 @@ use std::{
 pub const DARK: &str = "#000000";
 pub const LIGHT: &str = "#ffffff";
 
-fn valid_background(value: &str) -> Option<String> {
-    let value = value.trim();
-    (value.len() == 7
-        && value.starts_with('#')
-        && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
-    .then(|| value.to_ascii_lowercase())
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VirtualScreen {
+    pub width: u32,
+    pub height: u32,
+    pub background: Option<String>,
+    pub theme: bool,
+    pub gtk_theme: Option<String>,
+}
+
+impl VirtualScreen {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            background: None,
+            theme: true,
+            gtk_theme: None,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), Failure> {
+        if !(1..=16384).contains(&self.width)
+            || !(1..=16384).contains(&self.height)
+            || u64::from(self.width) * u64::from(self.height) > 40_000_000
+        {
+            return Err(("INVALID_ARGUMENT", "Invalid virtual screen size"));
+        }
+        // The color is embedded in sway.conf. Never interpolate unchecked text.
+        if self.background.as_deref().is_some_and(|value| {
+            value.len() != 7
+                || !value.starts_with('#')
+                || !value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            return Err(("INVALID_ARGUMENT", "Invalid virtual screen background"));
+        }
+        if self.gtk_theme.as_deref().is_some_and(|value| {
+            value.is_empty()
+                || value.encode_utf16().count() > 256
+                || value.bytes().any(|b| b.is_ascii_control())
+        }) {
+            return Err(("INVALID_ARGUMENT", "Invalid GTK theme"));
+        }
+        Ok(())
+    }
 }
 
 /// Host appearance preference as published by the settings portal. Failures
@@ -46,13 +85,9 @@ pub fn color_scheme() -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-fn preferred_background(
-    chosen: Option<&str>,
-    environment: Option<&str>,
-    scheme: impl FnOnce() -> Option<u32>,
-) -> String {
-    if let Some(background) = valid_background(chosen.or(environment).unwrap_or_default()) {
-        return background;
+fn preferred_background(chosen: Option<&str>, scheme: impl FnOnce() -> Option<u32>) -> String {
+    if let Some(background) = chosen {
+        return background.to_ascii_lowercase();
     }
     if scheme() == Some(2) {
         LIGHT.into()
@@ -108,24 +143,17 @@ fn pick_theme(name: String, scheme: Option<u32>, dirs: &[PathBuf]) -> Option<Str
     Some(name)
 }
 
-fn theme_disabled(value: Option<&str>) -> bool {
-    value.is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "off"))
-}
-
 fn explicit_theme(primary: Option<String>, fallback: Option<String>) -> Option<String> {
     primary
         .filter(|value| !value.is_empty())
         .or_else(|| fallback.filter(|value| !value.is_empty()))
 }
 
-fn host_gtk_theme() -> Option<String> {
-    if theme_disabled(env::var("DSH_CUA_VIRTUAL_SCREEN_THEME").ok().as_deref()) {
+fn host_gtk_theme(options: &VirtualScreen) -> Option<String> {
+    if !options.theme {
         return None;
     }
-    if let Some(chosen) = explicit_theme(
-        env::var("DSH_CUA_VIRTUAL_SCREEN_GTK_THEME").ok(),
-        env::var("GTK_THEME").ok(),
-    ) {
+    if let Some(chosen) = explicit_theme(options.gtk_theme.clone(), env::var("GTK_THEME").ok()) {
         return Some(chosen);
     }
     let name = gsettings_theme()?;
@@ -175,12 +203,6 @@ pub struct Session {
 }
 impl Session {
     fn allocate(width: u32, height: u32) -> Result<Self, Failure> {
-        if !(1..=16384).contains(&width)
-            || !(1..=16384).contains(&height)
-            || u64::from(width) * u64::from(height) > 40_000_000
-        {
-            return Err(("INVALID_ARGUMENT", "Invalid virtual screen size"));
-        }
         // Fixed trusted parent and hex suffix also keep XML and D-Bus path syntax unambiguous.
         let runtime = PathBuf::from(format!("/tmp/dsh-cua-{}", nonce().map_err(|_| FAILED)?));
         fs::DirBuilder::new()
@@ -211,7 +233,6 @@ impl Session {
             "DISPLAY",
             "SWAYSOCK",
             "I3SOCK",
-            "UMBRIEL_SOCKET",
             "XAUTHORITY",
             "XDG_ACTIVATION_TOKEN",
             "DESKTOP_STARTUP_ID",
@@ -314,13 +335,14 @@ impl Session {
         self.spawn(&mut ax, false)?;
         self.wait_for(check, || self.find("accessibility").is_some())
     }
-    pub fn start(width: u32, height: u32, check: Check<'_>) -> Result<Self, Failure> {
+    pub fn start(options: &VirtualScreen, check: Check<'_>) -> Result<Self, Failure> {
         check()?;
+        options.validate()?;
+        let (width, height) = (options.width, options.height);
         let mut s = Self::allocate(width, height)?;
-        s.gtk_theme = host_gtk_theme();
+        s.gtk_theme = host_gtk_theme(options);
         s.start_buses(check)?;
-        let environment = env::var("DSH_CUA_VIRTUAL_SCREEN_BG").ok();
-        let background = preferred_background(None, environment.as_deref(), color_scheme);
+        let background = preferred_background(options.background.as_deref(), color_scheme);
         let config = s.runtime.join("sway.conf");
         fs::write(&config,format!("default_border none\noutput HEADLESS-1 resolution {width}x{height}\noutput HEADLESS-1 bg {background} solid_color\n")).map_err(|_|FAILED)?;
         let mut cmd = s.command("sway");
@@ -578,26 +600,30 @@ mod tests {
 
     #[test]
     fn light_and_dark_preferences_pick_white_and_black() {
-        assert_eq!(preferred_background(None, None, || Some(2)), LIGHT);
-        assert_eq!(preferred_background(None, None, || Some(1)), DARK);
-        assert_eq!(preferred_background(None, None, || None), DARK);
+        assert_eq!(preferred_background(None, || Some(2)), LIGHT);
+        assert_eq!(preferred_background(None, || Some(1)), DARK);
+        assert_eq!(preferred_background(None, || None), DARK);
     }
 
     #[test]
-    fn background_override_wins_and_invalid_values_fall_back() {
+    fn screen_overrides_are_checked_before_startup() {
         assert_eq!(
-            preferred_background(None, Some("#123ABC"), || -> Option<u32> {
+            preferred_background(Some("#123ABC"), || -> Option<u32> {
                 panic!("a valid override must not query the portal")
             }),
             "#123abc"
         );
-        assert_eq!(preferred_background(None, Some("blue"), || Some(1)), DARK);
-        assert_eq!(
-            preferred_background(Some("#ffffff"), Some("blue"), || -> Option<u32> {
-                panic!("an explicit override must not query the portal")
-            }),
-            LIGHT
-        );
+        for (width, height) in [(0, 720), (1, 16385), (8000, 5001)] {
+            assert!(VirtualScreen::new(width, height).validate().is_err());
+        }
+        let mut options = VirtualScreen::new(8000, 5000);
+        options.background = Some("#123ABC".into());
+        options.validate().unwrap();
+        options.background = Some("#123abc\n".into());
+        assert!(options.validate().is_err());
+        options.background = None;
+        options.gtk_theme = Some("invalid\0theme".into());
+        assert!(options.validate().is_err());
     }
 
     #[test]
@@ -618,11 +644,11 @@ mod tests {
             explicit_theme(Some(String::new()), Some(String::new())),
             None
         );
-        assert!(theme_disabled(Some("0")));
-        assert!(theme_disabled(Some("false")));
-        assert!(theme_disabled(Some("OFF")));
-        assert!(!theme_disabled(Some("1")));
-        assert!(!theme_disabled(None));
+        let mut options = VirtualScreen::new(800, 600);
+        options.gtk_theme = Some("Adwaita:dark".into());
+        assert_eq!(host_gtk_theme(&options).as_deref(), Some("Adwaita:dark"));
+        options.theme = false;
+        assert_eq!(host_gtk_theme(&options), None);
     }
 
     #[test]
@@ -708,7 +734,7 @@ mod tests {
     #[test]
     #[ignore = "requires headless Sway, grim, AT-SPI and dbus-daemon"]
     fn private_screen_smoke() {
-        let mut s = Session::start(800, 600, &|| Ok(())).unwrap();
+        let mut s = Session::start(&VirtualScreen::new(800, 600), &|| Ok(())).unwrap();
         let seat = s.seat.as_mut().expect("private seat");
         seat.motion(51, 62, 800, 600).unwrap();
         seat.button(272, true).unwrap();

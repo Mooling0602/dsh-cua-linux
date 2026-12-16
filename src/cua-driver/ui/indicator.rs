@@ -4,18 +4,17 @@ use super::{
     host_socket,
     paint::{fill_circle, stroke_circle, Canvas},
 };
-use crate::{capture, overlay::Overlay};
+use crate::overlay::Overlay;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    env, fs,
+    fs,
     io::{self, Read},
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -89,24 +88,7 @@ pub fn pointer_rgba(radius: Option<i32>, alpha: u8) -> Vec<u8> {
 
 /// Best-effort window listing for following the operated window.
 pub fn windows() -> Vec<Value> {
-    let command = env::var("DSH_CUA_UMBRIEL")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "umbriel".into());
-    let mut process = Command::new(command);
-    process.args(["windows", "--json"]);
-    let Ok(output) = capture::output(
-        &mut process,
-        4 * 1024 * 1024,
-        Duration::from_secs(2),
-        &|| Ok(()),
-    ) else {
-        return Vec::new();
-    };
-    let Ok(Value::Array(rows)) = serde_json::from_slice::<Value>(&output) else {
-        return Vec::new();
-    };
-    rows.into_iter().filter(Value::is_object).collect()
+    crate::x11::indicator_rows()
 }
 
 fn remove_socket(path: &Path) {
@@ -492,17 +474,5 @@ mod tests {
         assert_eq!(ripple.len(), dot.len());
         assert!(dot != ripple);
         assert_eq!(pointer_rgba(Some(44), 255), pointer_rgba(None, 255));
-    }
-
-    #[test]
-    fn broken_window_listing_is_empty() {
-        let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let previous = env::var_os("DSH_CUA_UMBRIEL");
-        env::set_var("DSH_CUA_UMBRIEL", "/nonexistent/dsh-cua-umbriel");
-        assert!(windows().is_empty());
-        match previous {
-            Some(value) => env::set_var("DSH_CUA_UMBRIEL", value),
-            None => env::remove_var("DSH_CUA_UMBRIEL"),
-        }
     }
 }

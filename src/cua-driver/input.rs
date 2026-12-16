@@ -454,164 +454,61 @@ fn route_internal(
 fn route_current(
     bus: Option<&crate::atspi::Bus>,
     app: &mut crate::world::Application<crate::tree::Snapshot, crate::capture::Frame>,
-    frame: Option<crate::capture::Frame>,
+    _frame: Option<crate::capture::Frame>,
     action: Action,
     pointer_needed: bool,
     p: &Value,
     current: &mut Option<crate::uinput::Device>,
-    hint: &mut Option<PointerHint>,
+    _hint: &mut Option<PointerHint>,
     check: crate::capture::Check<'_>,
 ) -> Result<Value, Failure> {
-    use crate::{
-        capture, tree, visual,
-        world::{Target, WorldId},
-    };
+    use crate::world::Target;
     const ACCESS: Failure = ("APP_ACCESS_REQUIRED", "Select the application first");
-    const LOST: Failure = ("APP_ACCESS_REVOKED", "Select the application again");
-    const UNAVAILABLE: Failure = ("UNSUPPORTED_OPERATION", "Input device unavailable");
-    const MISSING: Failure = ("WINDOW_NOT_FOUND", "Select one application window");
-    let world = WorldId::CurrentDesktop;
-    let action_name = if matches!(app.target, Target::Visual { .. }) {
-        "move"
-    } else if matches!(action, Action::Click { .. }) {
-        "click"
-    } else {
-        "move"
-    };
-    let mut pointer_position: Option<(f64, f64)> = None;
-    let mut target: Option<(Value, capture::Placement)> = None;
-    match &app.target {
+    // A foreground keyboard target does not establish where the pointer is.
+    if pointer_needed || matches!(action, Action::Button(..)) {
+        return Err(crate::capture::REQUIRED);
+    }
+    let (pid, peer, executable) = match &app.target {
         Target::Visual { .. } => {
-            let pid = visual::verify(&app.target)?;
-            let wanted = if !p["windowId"].is_null() {
-                Some(p["windowId"].as_str().ok_or(capture::CHANGED)?)
-            } else if pointer_needed {
-                Some(frame.as_ref().ok_or(capture::REQUIRED)?.window.as_str())
-            } else {
-                None
-            };
-            if let Some(wanted) = wanted {
-                let mut found = capture::windows(check)?
-                    .into_iter()
-                    .filter(|r| r.pid == pid)
-                    .filter_map(|r| {
-                        let row = visual::contract(world, &app.authorization, &app.name, &r);
-                        (row["windowId"] == wanted).then_some((row, r))
-                    });
-                let pair = found
-                    .next()
-                    .filter(|_| found.next().is_none())
-                    .ok_or(MISSING)?;
-                pair.1.verify()?;
-                target = Some(pair);
-            }
-            visual::verify(&app.target)?;
+            return Err((
+                "UNSUPPORTED_OPERATION",
+                "System input requires an accessibility window",
+            ));
         }
         Target::Atspi {
             peer,
             pid,
             executable,
             ..
-        } => {
-            let bus = bus.ok_or(LOST)?;
-            if bus.identity(peer) != Some((*pid, executable.clone())) {
-                return Err(LOST);
-            }
-            let wanted = if !p["windowId"].is_null() {
-                Some(p["windowId"].as_str().ok_or(capture::CHANGED)?)
-            } else if pointer_needed {
-                Some(frame.as_ref().ok_or(capture::REQUIRED)?.window.as_str())
-            } else {
-                None
-            };
-            if let Some(wanted) = wanted {
-                let rows = tree::window_rows(bus, peer, &app.name, check)?;
-                let mut matching = rows.iter().filter(|r| r["windowId"] == wanted);
-                let row = matching
-                    .next()
-                    .filter(|_| matching.next().is_none())
-                    .ok_or(MISSING)?
-                    .clone();
-                if row["isOnScreen"] != true {
-                    return Err(capture::CHANGED);
-                }
-                let duplicate = rows.iter().any(|r| {
-                    r["windowId"] != row["windowId"]
-                        && r["title"] == row["title"]
-                        && r["bounds"]["width"] == row["bounds"]["width"]
-                        && r["bounds"]["height"] == row["bounds"]["height"]
-                });
-                if duplicate {
-                    return Err(capture::CHANGED);
-                }
-                let placement = capture::resolve(&capture::windows(check)?, *pid, &row)?;
-                target = Some((row, placement));
-            }
-            if bus.identity(peer) != Some((*pid, executable.clone())) {
-                return Err(LOST);
-            }
-        }
-        Target::Pending { .. } => return Err(ACCESS),
-    }
-    let pid = match &app.target {
-        Target::Atspi { pid, .. } | Target::Visual { pid, .. } => *pid,
+        } => (*pid, peer, executable),
         Target::Pending { .. } => return Err(ACCESS),
     };
-    crate::focus::require_foreground(
-        pid,
-        target.as_ref().map(|(_, placement)| placement.id.as_str()),
-        check,
+    let wanted = (!p["windowId"].is_null())
+        .then(|| p["windowId"].as_str().ok_or(crate::capture::CHANGED))
+        .transpose()?;
+    let device = foreground_device(
+        current,
+        || crate::focus::require_foreground(bus, peer, &app.name, pid, executable, wanted, check),
+        || crate::uinput::Device::open(check),
     )?;
-    let pointer = if !pointer_needed {
-        None
-    } else if let Some((row, placement)) = &target {
-        let f = frame.as_ref().ok_or(capture::REQUIRED)?;
-        if f.world != world
-            || row["windowId"] != f.window.as_str()
-            || f.placement != *placement
-            || f.bounds != row["bounds"]
-        {
-            return Err(capture::REQUIRED);
-        }
-        let (ax, ay) = if p.get("elementId").is_some() {
-            let Target::Atspi { peer, .. } = &app.target else {
-                return Err(UNAVAILABLE);
-            };
-            let (x, y) = tree::center(bus.ok_or(LOST)?, peer, app.snapshot.as_ref(), p, check)?;
-            if !(0.0..f64::from(placement.width)).contains(&x)
-                || !(0.0..f64::from(placement.height)).contains(&y)
-            {
-                return Err(capture::CHANGED);
-            }
-            (x + f64::from(placement.x), y + f64::from(placement.y))
-        } else {
-            f.point(p, world, placement, &row["bounds"])?
-        };
-        if ax < 0. || ay < 0. {
-            return Err(capture::CHANGED);
-        }
-        pointer_position = Some((ax, ay));
-        let (fx, fy) = capture::desktop_point(ax, ay, check)?;
-        Some(Pointer::Fraction(fx, fy))
-    } else {
-        None
-    };
     check()?;
-    if current.is_none() {
-        *current = Some(crate::uinput::Device::open()?);
+    execute(device, action, None, check)
+}
+
+fn foreground_device<D>(
+    current: &mut Option<D>,
+    mut verify: impl FnMut() -> Result<(), Failure>,
+    open: impl FnOnce() -> Result<D, Failure>,
+) -> Result<&mut D, Failure> {
+    verify()?;
+    if let Some(device) = current {
+        return Ok(device);
     }
-    let device = current.as_mut().ok_or(UNAVAILABLE)?;
-    let result = execute(device, action, pointer, check);
-    if result.is_ok() {
-        if let Some((x, y)) = pointer_position {
-            *hint = Some(PointerHint {
-                x,
-                y,
-                action: action_name,
-            });
-        }
-    }
-    result
+    // Device discovery waits for the compositor. The user may have switched
+    // windows meanwhile; drop the new device without dispatching in that case.
+    let device = open()?;
+    verify()?;
+    Ok(current.insert(device))
 }
 
 pub(crate) fn wait(ms: u64, check: crate::capture::Check<'_>) -> Result<(), Failure> {
@@ -798,6 +695,24 @@ mod tests {
         assert!(current.is_none());
     }
     #[test]
+    fn foreground_must_survive_device_discovery() {
+        let mut current = None;
+        let mut checks = [Ok(()), Err(crate::focus::NOT_FOCUSED)].into_iter();
+        assert_eq!(
+            foreground_device(&mut current, || checks.next().unwrap(), || Ok(())),
+            Err(crate::focus::NOT_FOCUSED)
+        );
+        assert!(current.is_none());
+        assert_eq!(
+            foreground_device(
+                &mut current,
+                || Err(crate::focus::NOT_FOCUSED),
+                || panic!("opened before approval")
+            ),
+            Err(crate::focus::NOT_FOCUSED)
+        );
+    }
+    #[test]
     fn current_requires_boolean_and_frame_before_device() {
         use crate::{launch::Registry, world::Target};
         let mut worlds = Registry::default();
@@ -814,6 +729,19 @@ mod tests {
                 "fixture",
             )
             .unwrap();
+        let button =
+            json!({"appHandle":h,"mouseButton":"left","direction":"down","useSystemInput":true});
+        assert_eq!(
+            route(
+                &mut worlds,
+                None,
+                &mut None,
+                "toggleMouse",
+                &button,
+                &|| panic!("unexpected backend access")
+            ),
+            Err(crate::capture::REQUIRED)
+        );
         for flag in [
             json!(false),
             json!(1),

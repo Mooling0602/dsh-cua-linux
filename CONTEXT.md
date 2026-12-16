@@ -30,20 +30,22 @@ Link the result as `@mooling0602/dsh-cua-linux` under the Desktop runtime's `nod
 
 Keep the row inside `cua-runtime` and keep `inject: [cuaEnabled]`. That is how the runtime group withdraws the provider and its tools when Computer Use is turned off. Enable `ui-cua` in the profile, or set `ui-cua.config.enabled` to true in the composition, before expecting the native provider to load. The `screenshotTimeoutMs` value shown above is optional; packaging sets it for this backend's visual provider.
 
-[nix/default.nix](nix/default.nix) assembles the Host plugin, compiles the TypeScript seam with the pinned compiler from [nix/typescript.nix](nix/typescript.nix), and links the Rust driver built by [nix/cua-driver.nix](nix/cua-driver.nix). That driver package compiles `dsh-cua-atspi` and the sibling `dsh-cua-ui` process from [src/cua-driver](src/cua-driver/), embeds its own translations from [src/cua-driver/ui/labels.json](src/cua-driver/ui/labels.json), and wraps both executables with the runtime tools and environment: `at-spi2-core`, `dbus`, GStreamer/PipeWire, `grim`, `umbriel`, `sway`, `libxkbcommon`/`xkeyboard-config`, fontconfig and a bundled CJK font. Its install check runs the offline native contract. The plugin install check loads the compiled plugin and both locales, then exercises the driver without a display or session bus; AT-SPI must report unavailable there. Only `dist/index.js` is installed; TypeScript sources, compiler and `node_modules` are build-time inputs.
+[nix/default.nix](nix/default.nix) assembles the Host plugin, compiles the TypeScript seam with the pinned compiler from [nix/typescript.nix](nix/typescript.nix), and links the Rust driver built by [nix/cua-driver.nix](nix/cua-driver.nix). That driver package compiles `dsh-cua-atspi` and the sibling `dsh-cua-ui` process from [src/cua-driver](src/cua-driver/), embeds its own translations from [src/cua-driver/ui/labels.json](src/cua-driver/ui/labels.json), and wraps both executables with the runtime tools and environment: `at-spi2-core`, `dbus`, GStreamer/PipeWire, `grim`, `sway`, `libxkbcommon`/`xkeyboard-config`, fontconfig and a bundled CJK font. `grim` and `sway` belong only to the private Virtual Screen. Current Desktop discovery and elements use AT-SPI, screenshots use the XDG desktop portal, and focus uses the driver's own desktop backends: EWMH in complete X11 sessions and the wlroots foreign-toplevel protocol when a Wayland compositor advertises it. No Umbriel executable, socket or command is required; the Wayland and X11 client libraries are compiled into the driver. Its install check runs the offline native contract. The plugin install check loads the compiled plugin and both locales, then exercises the driver without a display or session bus; AT-SPI must report unavailable there. Only `dist/index.js` is installed; TypeScript sources, compiler and `node_modules` are build-time inputs.
 
-The former Python implementation, its packaging metadata and its replaced unit tests have been removed. A non-Nix launcher must provide the runtime tools and variables set by the wrapper (`PATH`, `GST_PLUGIN_SYSTEM_PATH_1_0`, `XKB_CONFIG_ROOT`, `DSH_CUA_XKBCLI`, `DSH_CUA_ATSPI_DATA`, `DSH_CUA_ATSPI_SERVICES`, `DSH_CUA_RSVG_CONVERT`, and optionally `DSH_CUA_PREVIEW_FONT`/`DSH_CUA_UI_BIN`).
+The former Python implementation, its packaging metadata and its replaced unit tests have been removed. A non-Nix launcher must provide the runtime tools and variables set by the wrapper (`PATH`, `GST_PLUGIN_SYSTEM_PATH_1_0`, `XKB_CONFIG_ROOT`, `DSH_CUA_XKBCLI`, `DSH_CUA_ATSPI_DATA`, `DSH_CUA_ATSPI_SERVICES`, `DSH_CUA_RSVG_CONVERT`, and optionally `DSH_CUA_PREVIEW_FONT`/`DSH_CUA_UI_BIN`). For an explicitly isolated accessibility bus, the driver honors a non-empty standard `AT_SPI_BUS_ADDRESS`; otherwise it asks the session bus for the registry address.
 
 ## Provider and application identity
 
 [src/index.ts](src/index.ts) registers the provider through `installCua` and compiles to `dist/index.js`. Type checking uses the upstream `CuaConfig`, `CuaBackend` and `installCua` types; [src/node-shims.d.ts](src/node-shims.d.ts) declares only the Node built-ins used here and the optional skills registry call. The compiler is TypeScript 6.0.3, pinned to the official npm tarball in [nix/typescript.nix](nix/typescript.nix). DSH manages application consent, saved grants and revocation. The `ptc` preset exposes `cua_run_code`; compositions without a preset can use the raw `cua` tool. The provider does not require MCP or a persistent driver service.
 
-The Rust driver speaks the `NativeClient` JSONL protocol over a private channel. It discovers applications in two ways:
+Each Agent or permission query gets a private Rust process. The plugin writes one JSONL `{"type":"hello","protocol":1,"config":{...}}` line to stdin before handing the streams to `NativeClient`. This internal startup frame contains only the Linux settings below and `axTimeoutMs`, `maxResponseBytes` and `screenshotTimeoutMs` (capped at `timeoutMs`). It is limited to 8192 bytes including the newline and produces no reply. A missing or invalid frame fails startup; positional arguments are no longer accepted. Update the plugin and driver together. Subsequent frames use the unchanged `NativeClient` JSONL protocol. The driver discovers applications in two ways:
 
 - **Accessibility:** GTK and Qt applications can expose elements through AT-SPI on Wayland and X11. Each handle is tied to the bus instance, unique peer, object path, PID and executable. Disconnecting invalidates handles, snapshots and frames. The driver can retry discovery and status once, but never replays input. Select the application again after a disconnect.
-- **Windows:** the compositor supplies windows for processes with no AT-SPI root. A process with only empty accessibility frames can also switch to window access when selected. These handles expose window descriptions and screenshots, not synthetic elements. Element actions return `UNSUPPORTED_OPERATION`.
+- **Window-only applications:** only inside the private Virtual Screen does the driver's Sway session supply windows for processes with no AT-SPI root. A process with only empty accessibility frames can also switch to window access there when selected. These handles expose window descriptions and screenshots, not synthetic elements. Element actions return `UNSUPPORTED_OPERATION`. The shared Current Desktop has no compositor-specific window enumerator; only AT-SPI applications are selected there.
 
 A desktop entry matches an application through its exact id, `StartupWMClass`, or the executable named by `TryExec`/`Exec`. A bare `Exec` name such as `dolphin` is resolved against the running executable's own directory and its sibling `bin/` before `PATH`, because `PATH` often holds a different build of the same program. Nix apps start as the package's own `.foo-wrapped` program, so a wrapper in the same directory as `foo` also matches.
+
+The wlroots protocol does not publish a PID, so the focus verifier derives candidate app IDs from the accessible application's executable, `/proc/<pid>/comm`, the first command-line argument and matching desktop entries in the XDG data directories and up to three adjacent `share/applications` ancestors. `StartupWMClass` and the entry id can contribute aliases. This mapping is only an aid to ownership: confirmation also requires a non-empty window title that is unique among all backend windows and matches exactly one visible accessibility window of the selected application, and a selected `windowId` must be that row. Missing, duplicate or stale names fail closed. A title never establishes application ownership by itself.
 
 Use the `id` returned by `findApps`, not a title or a translated label. The desktop entry supplies a stable application name when available; document titles can change. The authorization prompt receives `applicationIcon`; the permission list uses `applicationIcons`. Both return small 64×64 PNG data URLs from `hicolor` or `pixmaps`, preferring the executable's Nix package. An entry that only ships `scalable/apps` artwork is rendered to PNG by `rsvg-convert` from `DSH_CUA_RSVG_CONVERT` under a time limit and without a base URI; without that renderer the candidate is skipped. Unresolved executables get generic artwork. Artwork is presentation, never proof of identity.
 
@@ -68,47 +70,73 @@ The session inherits the host Qt theme, palette, plugin paths and icon settings.
 
 The official `dsh-app-cast` and `dsh-cua-animations` components do not ship for Linux. Their capability flags remain false. The Linux driver provides its own optional layer-shell surfaces instead:
 
-- **Desktop indicator:** a click-through frame follows the target window and a pointer marks clicks and hovers. The frame fades after 60 seconds and the pointer after 30 seconds. The annotation client sends window and pointer updates over a Unix socket. Compositors without layer-shell cannot display the overlay.
-- **Virtual screen preview:** a floating panel mirrors the full screen until a window is selected, then follows that window. Drag the title bar to move it or the bottom-right corner to resize it. It preserves the aspect ratio, uses the output scale and captures frames with `grim` at 4 fps. The transparent margin passes input through. When the virtual session finishes, the driver closes the preview before dropping the session: `SIGTERM` gets a one-second grace period, then `SIGKILL`, and the child is reaped. This also removes a preview that ignores `SIGTERM`.
+- **Desktop indicator:** a click-through layer-shell surface can draw a frame around an explicitly hinted window and a pointer marker. On the Current Desktop, the daemon's best-effort window lookup now obtains rectangles only from EWMH in complete X11 sessions. The wlroots protocol supplies no global geometry and Portal screenshots do not, so target-follow borders are unavailable on native Wayland. Current Desktop coordinate pointer input is also unavailable, so the driver does not emit pointer hints; the private protocol still supports pointer and clear events for the daemon tests and future backends. The frame fades after 60 seconds and the pointer after 30 seconds. Compositors without layer-shell cannot display the overlay.
+- **Virtual screen preview:** a floating panel mirrors the full screen until a window is selected, then follows that window using the private Sway geometry. Drag the title bar to move it or the bottom-right corner to resize it. It preserves the aspect ratio at buffer scale 1, starts near the top-left corner with a fixed margin, and captures frames with `grim` at 4 fps. It no longer queries the host compositor for output size or scale, so it does not automatically sit at the bottom right on scaled outputs. The transparent margin passes input through. When the virtual session finishes, the driver closes the preview before dropping the session: `SIGTERM` gets a one-second grace period, then `SIGKILL`, and the child is reaped. This also removes a preview that ignores `SIGTERM`.
 
 Both surfaces are optional. Failure to show one does not cancel the underlying operation.
 
 ## Capture and actions
 
-`DSH_CUA_CAPTURE` selects the shared desktop capture path for AT-SPI windows at Host startup. Application consent is still required. The virtual screen uses its own compositor. Window-only handles use the compositor directly, not the portal picker.
+Current Desktop screenshots use the XDG desktop portal's window-only ScreenCast picker on every request. This requires a portal reporting a window source, PipeWire and GStreamer. The portal restricts the stream to the picked window but does **not** attest its AT-SPI owner. Selecting the wrong window can share its contents, even if dimensions match. These images cannot authorize point clicks. No portal session or restore token is retained. The virtual screen captures its own private compositor directly and does not use the picker.
 
-- **`verified` (default):** only capture a single native Wayland window if its owner can be checked. `ext-foreign-toplevel-list` does not expose a PID. The first optional resolver uses Umbriel's `windows --json` to obtain the compositor's window identifier, matching the approved AT-SPI PID, title and logical size uniquely. Hidden, XWayland, missing and ambiguous targets fail closed. The image comes from `grim -T` (1.5+); the ID and application are checked again after capture. No automatic fallback to the picker. Other compositors can add a trusted resolver without changing the DSH protocol.
-- **`portal` (explicit opt-in):** select exactly one window in the XDG ScreenCast picker on every request. This requires a portal reporting a window source, PipeWire and GStreamer. The portal restricts the stream but does **not** attest its AT-SPI owner. Selecting the wrong window can share its contents, even if dimensions match. These images cannot authorize point clicks. No session or restore token is retained.
-- **`off`:** disable this capture path. Unknown values also disable it.
+The plugin has no separate screenshot switch. DSH controls application access; the user decides whether to share a window in the system picker. `screenRecording` reflects backend availability, not prior consent. Each call opens its own connection and ends the session after one frame. The driver requests neither persistence nor a restore token, so even back-to-back calls may prompt again. There is no automatic retry or fallback to a different provider.
+
+User cancellation returns `SCREENSHOT_CANCELLED`, an explicit portal access denial returns `PERMISSION_DENIED`, and a missing service or window source returns `UNSUPPORTED_OPERATION`. A non-specific portal termination (response 2) returns `SCREENSHOT_FAILED`, not a claim that the user denied access. If a deadline or Host cancellation interrupts the wait, the driver sends `Request.Close` best-effort and disconnects the dedicated bus client. Other authorized AT-SPI operations do not require sharing a window.
 
 Use coordinates in pixels of the delivered screenshot. The native response keeps `coordinateSpace: "window-points"` and reports the encoded PNG's `pixelWidth`/`pixelHeight` separately from native `bounds`. DSH rc.2's `CuaCoordinates` maps screenshot pixels or relative ratios into native window points before dispatch; `Frame::point` validates those native coordinates against the placement's width and height, then applies its global origin. For example, a 1240×1344 image of an 843×914 window is valid while native input stays in `0..843` by `0..914`. Take a fresh screenshot of the same window before each point operation. A moved, resized or replaced window can invalidate the frame.
 
-For an accessible window, a default point click uses AT-SPI hit testing and invokes the target or its immediate button parent. It cannot operate canvas content without actions. Visual windows use a pointer instead. The shared desktop requires explicit system input for this path.
+An element click without system input uses the selected AT-SPI element's action. A coordinate click uses the private Virtual Screen pointer and requires a verified frame; the Current Desktop offers no equivalent pointer route.
 
-`getState` returns a full tree rather than a diff. On Wayland, AT-SPI `GetExtents` may report a window-local origin such as `0,0`; `listWindows` and `getState` replace `bounds` with the global layout of the unique matching native placement (Umbriel on the Current Desktop or the private Sway tree on the Virtual Screen). A missing or ambiguous placement keeps the original extents, and internal frame validation retains the raw AT-SPI values. Raw screenshot responses likewise use the verified placement bounds. A fresh read or a changed parent chain, role or name invalidates element handles. `performAction` takes an exact advertised action name without arguments. The driver resolves blank names with `GetName` and disambiguates any remaining blanks or duplicates. Use the labels from `listActions`. `invoke` selects a default action such as click, press, activate, toggle or open, or the sole unnamed action on a button. It does not guess between multiple unnamed actions.
+`getState` returns a full tree rather than a diff. On native Wayland, AT-SPI `GetExtents` may report a window-local origin such as `0,0`, and the generic driver does not claim to know the compositor's global window position. A complete X11 session exposes global bounds through EWMH; the Virtual Screen exposes the private Sway client rectangle as the unique placement. Only in those cases do `listWindows`, `getState` or raw screenshot responses substitute that placement for AT-SPI bounds. Missing or ambiguous placements keep the original extents, and internal frame validation retains the raw AT-SPI values. A fresh read or a changed parent chain, role or name invalidates element handles. `performAction` takes an exact advertised action name without arguments. The driver resolves blank names with `GetName` and disambiguates any remaining blanks or duplicates. Use the labels from `listActions`. `invoke` selects a default action such as click, press, activate, toggle or open, or the sole unnamed action on a button. It does not guess between multiple unnamed actions.
 
 ## Keyboard and pointer input
 
-Application access and permission to use the system mouse and keyboard are separate decisions. The shared desktop requires the user to enable system input requests and the caller to pass `useSystemInput: true` on **each** system input operation. A previous approval does not supply the flag. On the Current Desktop, `app.activate()` asks Umbriel to focus the application's largest visible native window (or confirms that the application is already in front) and succeeds only after `focused-window --json` reports that exact window. It returns `dispatched: false` when already in front; activation is not offered on the Virtual Screen or compositors other than Umbriel. Before any Current Desktop system input, the driver verifies the foreground window through Umbriel: a different PID returns `WINDOW_NOT_FOCUSED` before `/dev/uinput` is opened, and a provided `windowId` must also match the focused window. Without Umbriel the driver returns an explicit foreground-verification error, and `permissionStatus.systemInput` requires both a usable `/dev/uinput` and Umbriel. Dispatch still proves only that input was sent to the foreground target; read fresh state afterwards.
+Application access and permission to use system input are separate decisions. The shared desktop requires the user to enable system input requests and the caller to pass `useSystemInput: true` on **each** system input operation. A previous approval does not supply the flag. Foreground authority comes from the internal desktop backend, never from AT-SPI's toolkit-dependent `ACTIVE` bit. AT-SPI supplies the selected application's identity, visible window rows and title. Before each Current Desktop keyboard or text request, the driver requires one active non-minimized window. It checks the app ID and unique title on wlroots, or the PID on X11 with an additional title and size match when a window ID was supplied. No active window returns `WINDOW_NOT_FOCUSED`; multiple active windows, ambiguous matches or no supported backend fail closed. The driver verifies focus before creating a device and again after the 250 ms discovery delay, before sending the first event. This does not lock focus during typing. `permissionStatus.systemInput` requires a readable accessibility registry, permission to open `/dev/uinput` and a desktop backend. It does not guarantee that a particular application can be focused. Read fresh state after dispatch.
 
-1. **`/dev/uinput`** is the shared-desktop path. The Rust `evdev` driver creates virtual absolute pointer and keyboard devices only after target, frame and permission validation. The session user must already have permission to open the device. The device stays open across requests so held keys and buttons are released correctly. Umbriel 1.0.0 ignores wlroots virtual pointer events, so the pointer needs this path there.
+On the Current Desktop, `app.activate()` selects the largest visible accessible window of the application and opens the backend. If that application is already the backend's verified foreground owner it returns `dispatched: false, foregroundChanged: false` with the matching accessible `windowId` when one can be identified.
+
+In a complete X11 session, the driver locates a unique visible client by PID, preferring an exact title and size match for the selected accessible row. It sends `_NET_ACTIVE_WINDOW` to the window manager and polls until EWMH reports that exact X11 window active. In a supported Wayland session, activation and input verification both require a matching app ID and a non-empty title unique among backend windows and among visible accessible rows for that application. The driver sends `activate(seat)` through the foreign-toplevel protocol and polls that backend for the same opaque toplevel ID for at most two seconds. Success therefore means the desktop authority made that backend window active, not merely that a request was written. X11 detection is disabled when a Wayland display is present, including XWayland sessions.
+
+There is no separate GNOME Shell or KWin Wayland adapter, and no desktop-neutral activation API. A Wayland compositor that does not advertise exactly one `zwlr_foreign_toplevel_manager_v1` and one `wl_seat`, or whose names cannot be mapped unambiguously, returns `UNSUPPORTED_OPERATION` or `FOREGROUND_FAILED`. GNOME and KDE Wayland focus behavior has not been validated even when their accessibility and portal services work. Activation is not offered on the Virtual Screen.
+
+System keyboard and text input require an accessible target and a verified foreground desktop window. System coordinate pointer operations also require a fresh verified window frame. Current Desktop portal screenshots are not such a frame, so coordinate clicks and pointer moves via system input are unavailable there and return `SCREENSHOT_REQUIRED`; taking another Portal screenshot cannot make them available. Accessible AT-SPI element actions and `setValue` remain usable, as does keyboard input only when a supported desktop backend is present and confirms the foreground target. The Virtual Screen retains its full pointer and keyboard path.
+
+1. **`/dev/uinput`** is the shared-desktop path. The Rust `evdev` driver creates virtual absolute pointer and keyboard devices only after target, foreground and permission validation. The session user must already have permission to open the device. The device stays open across requests so held keys and buttons are released correctly.
 2. **wlroots virtual devices** are used inside the virtual screen only, through a persistent seat connection to its private Sway compositor and a keymap compiled by `xkbcli`. They never fall back to the host kernel seat.
 
-Without a usable channel the driver returns `UNSUPPORTED_OPERATION`. The current shared-desktop Rust path reports system input only when `/dev/uinput` can be opened and Umbriel can verify the foreground window; it has no host wlroots virtual-device fallback. Pointer positioning additionally requires verified window placement from the compositor. The current shared desktop adapter uses Umbriel IPC for placement, focus and activation. The virtual screen uses the Sway tree and its own wlroots devices, never the host's kernel seat; its input already targets the session's focused window.
+Without a usable channel the driver returns `UNSUPPORTED_OPERATION`. The shared-desktop path has no host wlroots virtual-device fallback: AT-SPI supplies elements, the internal X11 or wlroots backend supplies focus authority, and Portal supplies screenshots only. The virtual screen uses the Sway tree and its own wlroots devices, never the host's kernel seat; its input already targets the session's focused window.
 
 Use printable US-layout ASCII for shared desktop `typeText`. The virtual keyboard can generate a Unicode keymap for each text. Clipboard paste is not supported. `pressKey` and `sendKeyEvent` accept printable US-ASCII characters, `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Insert`, `Space`, `Home`, `End`, `PageUp`, `PageDown`, the four `Arrow*` keys, `F1`–`F12`, and `Shift`/`Control`/`Alt`/`Meta` as modifiers.
 
 ## Runtime settings
 
+Set these fields in the `cua-linux` row's `config`, alongside the shared CUA options. The Linux Schema extends the upstream `CuaConfigFields`. **Migration:** the old `DSH_CUA_CAPTURE`, `DSH_CUA_INDICATOR`, `DSH_CUA_PREVIEW` and `DSH_CUA_VIRTUAL_SCREEN_*` switches are no longer read. Remove any experimental `capture` setting; neither `capture: 'off'` nor an environment variable disables the picker. To decline a Current Desktop screenshot, cancel window sharing in the portal.
+
+```yaml
+config:
+  indicator: true
+  preview: false
+  virtualScreen:
+    width: 1600
+    height: 900
+    background: '#202020'
+    theme: true
+    gtkTheme: 'Adwaita:dark'
+```
+
+| Field | Purpose |
+| --- | --- |
+| `screenshotTimeoutMs` | Linux defaults to 30000 ms including selection time, capped by `timeoutMs`. This is a request deadline, not an authorization lifetime. |
+| `indicator`, `preview` | Booleans, both default to `true`. Disable either surface independently. |
+| `virtualScreen.width`, `virtualScreen.height` | Integer pixels, default `1280` and `720`. Each must be 1–16384 and the product at most 40 million. |
+| `virtualScreen.background` | Optional `#rrggbb` backdrop. Otherwise follow the host color scheme. |
+| `virtualScreen.theme` | Default `true`. Set to `false` to skip GTK theme selection and leave the inherited environment alone. |
+| `virtualScreen.gtkTheme` | Optional GTK theme override when `theme` is enabled. |
+
+These path overrides are for direct driver launches or a trusted wrapper only. The plugin does not forward them from the Host:
+
 | Variable | Purpose |
 | --- | --- |
-| `DSH_CUA_CAPTURE` | Select `verified`, `portal` or `off` for accessible desktop windows. |
-| `DSH_CUA_UMBRIEL` | Override the Umbriel command used by the indicator and preview. |
-| `DSH_CUA_VIRTUAL_SCREEN_SIZE` | Set the virtual output size, default `1280x720`. |
-| `DSH_CUA_VIRTUAL_SCREEN_BG` | Override the backdrop with a `#rrggbb` color. |
-| `DSH_CUA_VIRTUAL_SCREEN_GTK_THEME` | Override the inherited GTK theme. |
-| `DSH_CUA_VIRTUAL_SCREEN_THEME` | Set to `0` to leave the toolkit defaults alone. |
-| `DSH_CUA_INDICATOR`, `DSH_CUA_PREVIEW` | Set either to `0` to disable the corresponding surface. |
 | `DSH_CUA_PREVIEW_FONT` | Choose the preview title font. |
 | `DSH_CUA_DAEMON_LOG` | Save the indicator and preview processes' stderr to a file. |
 | `DSH_CUA_UI_BIN` | Override the sibling `dsh-cua-ui` executable, mainly for development and tests. |
@@ -125,7 +153,9 @@ src/cua-driver/
   main.rs, runtime.rs                JSONL loop, limits, cancellation and routing
   world.rs, apps.rs, launch.rs       worlds, handles, discovery, icons and launch
   atspi.rs, tree.rs                  accessibility trees, snapshots and actions
-  capture.rs, visual.rs, portal.rs   verified/visual screenshots and Portal mode
+  capture.rs, visual.rs, portal.rs   screenshot validation, private visual windows and Portal capture
+  desktop.rs, desktop/wlroots.rs     internal focus backend and direct foreign-toplevel protocol client
+  x11.rs                             standard EWMH geometry and activation for complete X11 sessions
   input.rs, uinput.rs, seat.rs       input policy, uinput and virtual wlroots seat
   session.rs                         private headless Sway, buses and cleanup
   overlay.rs, ui/                    layer-shell indicator, preview and clients
@@ -133,7 +163,7 @@ src/cua-driver/
   ui_main.rs                         independent dsh-cua-ui entry point
 skills/                              the dsh-computer-use-linux skill
 Cargo.toml, Cargo.lock               Rust package and locked dependencies
-tests/                               native contract, fixtures, JS tests, Rust UI fixtures
+tests/                               native contract, fixtures, JS tests, private Rust desktop/UI fixtures
 nix/cua-driver.nix                  Rust Nix wrapper and runtime environment
 nix/default.nix                      Host plugin assembly (lib.mkBackend)
 nix/typescript.nix                   pinned TypeScript 6.0.3 compiler
@@ -150,7 +180,7 @@ The Rust driver and TypeScript seam also build on a regular Linux distribution w
 ```sh
 cargo build --release --locked
 cargo test --locked --all-targets
-npm install --no-save --no-package-lock --ignore-scripts typescript@6.0.3 @deepseek-ai/dsh-cua@0.3.0-rc.2
+npm install --no-save --no-package-lock --ignore-scripts typescript@6.0.3 @deepseek-ai/dsh-cua@0.3.0-rc.2 @deepseek-ai/schemastery@3.20.0
 node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
 node ./node_modules/typescript/bin/tsc -p tsconfig.json
 ```
@@ -170,14 +200,22 @@ node --expose-internals tests/compat.mjs /absolute/path/to/patched/dsh-cua
 nix run .#typescript -- --noEmit -p tsconfig.json
 ```
 
-The Node tests stay JavaScript ESM: they exercise the installed `dist/index.js`, generated bundle and Rust executable rather than importing TypeScript sources. Private Rust integration fixtures are opt-in with `cargo test --offline --locked --all-targets -- --include-ignored` in a sanitized environment with the required headless tools. Real-desktop focus, multi-output placement, real Portal/uinput, layer-shell-less hosts and visual theme rendering are not covered by these offline checks.
+The Node tests stay JavaScript ESM: they exercise the installed `dist/index.js`, generated bundle and Rust executable rather than importing TypeScript sources. Private Rust integration fixtures are opt-in with `cargo test --offline --locked --all-targets -- --include-ignored` in a sanitized environment with the required headless tools. `tests/desktop_private.rs` starts its own headless Umbriel, private session and accessibility D-Bus daemons, and two Zenity fixtures, then verifies protocol discovery, capability gating, activation, the idempotent repeat and foreground rejection through the real driver. It probes `/dev/uinput` access for the capability assertion but never creates a uinput device or emits an input event, connects to the user's compositor or buses, or exercises the Host input path. Real X11 EWMH, multi-output placement, real Portal/uinput, GNOME/KDE Wayland focus, layer-shell-less hosts and visual theme rendering are not covered by these offline checks.
 
-## Live integration test
+## Packaged Host integration
 
-`tests/integration.mjs` is opt-in and only drives a disposable window:
+Prefer the [private desktop fixture](tests/fixtures/README.md#私有-headless-umbriel-回归). With Node 24 and a trusted plugin assembled against the patched rc.2 provider, run:
+
+```sh
+DSH_CUA_TEST_PLUGIN=/absolute/plugin/directory cargo test --offline --locked --test desktop_private -- --ignored --nocapture
+```
+
+This adds a Cordis Host inside the disposable session with system input blocked. The earlier mock portal has already disconnected. A valid screenshot request must report the missing service without disrupting activation, repeat activation or AT-SPI editing. Only the expected Zenity window closes. No user profile is mounted. A private compositor is not a filesystem or kernel sandbox.
+
+For manual coverage **only in a separately isolated desktop**, the same script also accepts an existing disposable window:
 
 ```sh
 node --expose-internals tests/integration.mjs /absolute/plugin/directory PID
 ```
 
-Run it inside a throwaway desktop session with a `zenity --entry` fixture of that PID. It exercises the real Cordis composition, the default `cua_run_code` path, `CuaAccess.systemStatus()`, denial then approval in a fresh session, window enumeration, a rejected foreign window, text write and readback, a rejected stale snapshot, action listing, invoke and teardown. It mounts `danger-full-access` only inside that isolated test Context; the outer container is the security boundary. Set `CUA_TEST_VERIFIED_WINDOW=1` only in the isolated fixture to include a real screenshot. Optionally set `CUA_TEST_OK_PIXEL=x,y` to a known OK button position in that image to test a point click instead of `invoke`.
+Use a `zenity --entry` fixture of that PID. Both modes exercise the real Cordis composition, the `cua_run_code` path, `CuaAccess.systemStatus()`, denial then approval in a fresh session, window enumeration, a rejected foreign window, text write and readback, a rejected stale snapshot, action listing, accessible invoke and teardown. The test mounts `danger-full-access` only inside its test Context. Set `CUA_TEST_PORTAL_WINDOW=1` only in the manual isolated fixture to include a real portal screenshot; this optional check expects a human to select the fixture window. Point clicks are not tested through portal screenshots because they do not attest window ownership.

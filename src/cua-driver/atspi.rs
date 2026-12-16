@@ -14,6 +14,7 @@ const REGISTRY: &str = "org.a11y.atspi.Registry";
 const DBUS: &str = "org.freedesktop.DBus";
 const DBUS_PATH: &str = "/org/freedesktop/DBus";
 pub type Ref = (String, OwnedObjectPath);
+#[derive(Clone)]
 pub struct Bus {
     pub(crate) connection: Connection,
     pub id: String,
@@ -30,6 +31,14 @@ pub(crate) fn open(address: &str) -> zbus::Result<Connection> {
 
 impl Bus {
     pub fn current() -> zbus::Result<Self> {
+        if let Some(address) = std::env::var_os("AT_SPI_BUS_ADDRESS") {
+            let address = address
+                .into_string()
+                .map_err(|_| zbus::Error::Failure("Invalid accessibility bus address".into()))?;
+            if !address.is_empty() {
+                return Self::connect(&address);
+            }
+        }
         let session = std::env::var("DBUS_SESSION_BUS_ADDRESS")
             .map_err(|_| zbus::Error::Failure("No session bus".into()))?;
         let address: String = open(&session)?
@@ -83,6 +92,12 @@ impl Bus {
         Ok(String::try_from(
             self.property(peer, path, ACCESSIBLE, "Name")?,
         )?)
+    }
+    pub fn state(&self, peer: &str, path: &str) -> zbus::Result<Vec<u32>> {
+        self.connection
+            .call_method(Some(peer), path, Some(ACCESSIBLE), "GetState", &())?
+            .body()
+            .deserialize()
     }
     pub fn identity(&self, peer: &str) -> Option<(u32, String)> {
         if !peer.starts_with(':') {
@@ -241,7 +256,7 @@ mod tests {
             ]
         }
     }
-    struct Frame;
+    struct Frame(bool);
     #[zbus::interface(name = "org.a11y.atspi.Accessible")]
     impl Frame {
         #[zbus(property)]
@@ -249,7 +264,12 @@ mod tests {
             "Entry"
         }
         fn get_state(&self) -> Vec<u32> {
-            vec![1 << 25]
+            let showing = 1 << 25;
+            if self.0 {
+                vec![showing | (1 << 1)]
+            } else {
+                vec![showing]
+            }
         }
         fn get_role_name(&self) -> &str {
             "password text"
@@ -297,7 +317,7 @@ mod tests {
             value == "虚拟屏"
         }
     }
-    fn fixture(name: &str) -> (Daemon, Connection, Bus) {
+    fn fixture(name: &str, active: bool) -> (Daemon, Connection, Bus) {
         let mut daemon = Daemon(
             Command::new("dbus-daemon")
                 .args(["--session", "--nofork", "--print-address=1"])
@@ -318,7 +338,7 @@ mod tests {
             .unwrap()
             .serve_at(ROOT, Root(name.into()))
             .unwrap()
-            .serve_at("/frame", Frame)
+            .serve_at("/frame", Frame(active))
             .unwrap()
             .serve_at("/frame", Component)
             .unwrap()
@@ -337,7 +357,7 @@ mod tests {
     fn tree_and_actions() {
         use crate::tree::{operation, Snapshot};
         use serde_json::json;
-        let (_daemon, _service, bus) = fixture("Test");
+        let (_daemon, _service, bus) = fixture("Test", false);
         let mut worlds = crate::world::Worlds::<Bus, Snapshot, ()>::default();
         worlds.current.connect(bus);
         let row = running(&mut worlds.current, &|| Ok(()))
@@ -397,8 +417,8 @@ mod tests {
     #[test]
     #[ignore = "requires private dbus-daemon"]
     fn independent_registries() {
-        let (_a, server_a, a) = fixture("First");
-        let (_b, server_b, b) = fixture("Second");
+        let (_a, server_a, a) = fixture("First", false);
+        let (_b, server_b, b) = fixture("Second", false);
         assert_eq!(server_a.unique_name(), server_b.unique_name());
         let mut worlds = crate::world::Worlds::<Bus, (), ()>::default();
         worlds.current.connect(a);
@@ -417,5 +437,14 @@ mod tests {
             running(&mut worlds.current, &|| Ok(())).unwrap()[0].id,
             list[0].id
         );
+    }
+    #[test]
+    #[ignore = "requires private dbus-daemon"]
+    fn frame_state_is_exposed_by_atspi() {
+        let (_daemon, service, bus) = fixture("Active", true);
+        let states = bus
+            .state(service.unique_name().unwrap().as_str(), "/frame")
+            .unwrap();
+        assert!(states.first().is_some_and(|bits| bits & (1 << 1) != 0));
     }
 }

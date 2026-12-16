@@ -1,8 +1,8 @@
-//! One window-only ScreenCast session per request. Portal selection is not a
-//! verified compositor identity and never yields a pointer authorization.
+//! One window-only ScreenCast session per request. Portal selection does not
+//! attest the window owner and never yields a pointer authorization.
 use crate::{
     apps::Failure,
-    capture::{self, Check, CHANGED, FAILED, UNSUPPORTED},
+    capture::{self, Check, CHANGED, FAILED},
     world::nonce,
 };
 use std::{
@@ -15,43 +15,55 @@ use std::{
 };
 use zbus::{
     blocking::{Connection, MessageIterator},
-    message::Type,
+    message::{Flags, Type},
     zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value},
-    MatchRule,
+    MatchRule, Message,
 };
 const SERVICE: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const CAST: &str = "org.freedesktop.portal.ScreenCast";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const WINDOW: u32 = 2;
+const UNAVAILABLE: Failure = (
+    "UNSUPPORTED_OPERATION",
+    "Current Desktop capture requires a desktop portal with window sharing",
+);
+const CANCELLED: Failure = (
+    "SCREENSHOT_CANCELLED",
+    "Window sharing cancelled; do not retry without permission",
+);
+const DENIED: Failure = (
+    "PERMISSION_DENIED",
+    "Portal denied window sharing; do not retry without permission",
+);
+const TIMED_OUT: Failure = ("SCREENSHOT_TIMEOUT", "Desktop portal timed out");
 type Props = HashMap<String, OwnedValue>;
 type Streams = Vec<(u32, Props)>;
 
-pub fn selected() -> bool {
-    env::var("DSH_CUA_CAPTURE").as_deref() == Ok("portal")
-}
-fn connect() -> Result<Connection, Failure> {
-    let address = env::var("DBUS_SESSION_BUS_ADDRESS").map_err(|_| UNSUPPORTED)?;
-    crate::atspi::open(&address).map_err(|_| UNSUPPORTED)
-}
-pub fn available() -> bool {
-    if crate::apps::executable("gst-launch-1.0").is_none() {
-        return false;
+fn portal_error(error: zbus::Error) -> Failure {
+    match error {
+        zbus::Error::MethodError(name, ..) => match name.as_str() {
+            "org.freedesktop.portal.Error.Cancelled" => CANCELLED,
+            "org.freedesktop.portal.Error.NotAllowed"
+            | "org.freedesktop.DBus.Error.AccessDenied" => DENIED,
+            "org.freedesktop.DBus.Error.NoReply" | "org.freedesktop.DBus.Error.Timeout" => {
+                TIMED_OUT
+            }
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+            | "org.freedesktop.DBus.Error.NameHasNoOwner"
+            | "org.freedesktop.DBus.Error.UnknownInterface"
+            | "org.freedesktop.DBus.Error.UnknownProperty"
+            | "org.freedesktop.DBus.Error.UnknownMethod"
+            | "org.freedesktop.portal.Error.NotFound" => UNAVAILABLE,
+            _ => FAILED,
+        },
+        zbus::Error::InputOutput(e) if e.kind() == std::io::ErrorKind::TimedOut => TIMED_OUT,
+        _ => FAILED,
     }
-    let Ok(conn) = connect() else { return false };
-    let source: zbus::Result<OwnedValue> = conn
-        .call_method(
-            Some(SERVICE),
-            PATH,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(CAST, "AvailableSourceTypes"),
-        )
-        .and_then(|reply| reply.body().deserialize());
-    source
-        .ok()
-        .and_then(|v| u32::try_from(v).ok())
-        .is_some_and(|v| v & WINDOW != 0)
+}
+
+pub fn available() -> bool {
+    crate::apps::executable("gst-launch-1.0").is_some() && Portal::new().is_ok()
 }
 
 fn stream(mut streams: Streams, size: (i32, i32)) -> Result<u32, Failure> {
@@ -83,31 +95,29 @@ struct Portal {
 }
 impl Drop for Portal {
     fn drop(&mut self) {
+        // Disconnecting this request's private client closes all its portal sessions.
         let _ = self.bus.clone().close();
     }
 }
 impl Portal {
     fn new() -> Result<Self, Failure> {
-        let bus = connect()?;
-        // Activate the service and pin its unique sender before matching signals.
-        bus.call_method(
-            Some(SERVICE),
-            PATH,
-            Some("org.freedesktop.DBus.Peer"),
-            "Ping",
-            &(),
-        )
-        .map_err(|_| FAILED)?;
-        let owner = bus
+        let address = env::var("DBUS_SESSION_BUS_ADDRESS").map_err(|_| UNAVAILABLE)?;
+        let bus = crate::atspi::open(&address).map_err(|_| UNAVAILABLE)?;
+        // Probe without opening a picker. Pin the responder, not a replacement owner.
+        let reply = bus
             .call_method(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                Some("org.freedesktop.DBus"),
-                "GetNameOwner",
-                &SERVICE,
+                Some(SERVICE),
+                PATH,
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &(CAST, "AvailableSourceTypes"),
             )
-            .and_then(|m| m.body().deserialize())
-            .map_err(|_| FAILED)?;
+            .map_err(portal_error)?;
+        let sources: OwnedValue = reply.body().deserialize().map_err(|_| FAILED)?;
+        if u32::try_from(sources).map_err(|_| FAILED)? & WINDOW == 0 {
+            return Err(UNAVAILABLE);
+        }
+        let owner = reply.header().sender().ok_or(FAILED)?.to_string();
         let sender = bus
             .unique_name()
             .ok_or(FAILED)?
@@ -116,6 +126,18 @@ impl Portal {
             .replace('.', "_");
         Ok(Self { bus, owner, sender })
     }
+
+    // Abort an outstanding picker without waiting for another round trip after
+    // cancellation or deadline expiry. Disconnect remains the cleanup fallback.
+    fn abort_request(&self, path: &str) -> zbus::Result<()> {
+        let close = Message::method_call(path, "Close")?
+            .destination(self.owner.as_str())?
+            .interface(REQUEST)?
+            .with_flags(Flags::NoReplyExpected)?
+            .build(&())?;
+        self.bus.send(&close)
+    }
+
     fn request(
         &self,
         method: &str,
@@ -171,7 +193,7 @@ impl Portal {
             ),
             _ => return Err(FAILED),
         }
-        .map_err(|_| FAILED)?;
+        .map_err(portal_error)?;
         let actual: OwnedObjectPath = message.body().deserialize().map_err(|_| FAILED)?;
         if actual.as_str() != path {
             return Err(FAILED);
@@ -181,7 +203,10 @@ impl Portal {
             let _ = tx.send(responses.next());
         });
         loop {
-            check()?;
+            if let Err(error) = check() {
+                let _ = self.abort_request(&path);
+                return Err(error);
+            }
             let msg = match rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(Some(Ok(msg))) => msg,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -193,9 +218,11 @@ impl Portal {
             let (code, data): (u32, Props) = msg.body().deserialize().map_err(|_| FAILED)?;
             return match code {
                 0 => Ok(data),
-                1 => Err((
-                    "SCREENSHOT_CANCELLED",
-                    "Window sharing cancelled; do not retry without permission",
+                1 => Err(CANCELLED),
+                // Response 2 is unspecified, not proof of a user denial.
+                2 => Err((
+                    "SCREENSHOT_FAILED",
+                    "Portal ended window sharing without a selection",
                 )),
                 _ => Err(FAILED),
             };
@@ -216,7 +243,11 @@ pub fn capture(size: (i32, i32), limit: usize, check: Check<'_>) -> Result<Vec<u
             Ok(())
         }
     };
-    let gst = crate::apps::executable("gst-launch-1.0").ok_or(UNSUPPORTED)?;
+    guard()?;
+    let gst = crate::apps::executable("gst-launch-1.0").ok_or((
+        "UNSUPPORTED_OPERATION",
+        "Current Desktop capture requires GStreamer",
+    ))?;
     let portal = Portal::new()?;
     let mut created = portal.request("CreateSession", None, &guard)?;
     let handle =
@@ -242,7 +273,7 @@ pub fn capture(size: (i32, i32), limit: usize, check: Check<'_>) -> Result<Vec<u
             &(session, options),
         )
         .and_then(|m| m.body().deserialize())
-        .map_err(|_| FAILED)?;
+        .map_err(portal_error)?;
     let fd = remote.as_raw_fd();
     if fd < 3 {
         return Err(FAILED);

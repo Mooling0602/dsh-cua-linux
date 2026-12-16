@@ -658,7 +658,8 @@ mod tests {
     #[test]
     #[ignore = "requires the private headless Sway session"]
     fn paints_and_moves_on_headless_sway() {
-        let session = crate::session::Session::start(320, 240, &|| Ok(())).unwrap();
+        let screen = crate::session::VirtualScreen::new(320, 240);
+        let session = crate::session::Session::start(&screen, &|| Ok(())).unwrap();
         let mut overlay = Overlay::connect(&session.socket).unwrap();
         let id = overlay.add_surface(100, 60, 10, 20, false).unwrap();
         let red = [255u8, 0, 0, 255].repeat(100 * 60);

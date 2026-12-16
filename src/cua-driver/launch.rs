@@ -3,7 +3,7 @@ use crate::{
     apps::{self, Failure},
     atspi::{self, Bus, Running},
     capture::{Check, Frame},
-    session::Session,
+    session::{Session, VirtualScreen},
     tree::Snapshot,
     visual::{self, Source},
     world::{Target, WorldId, Worlds},
@@ -74,19 +74,10 @@ fn running(
     Ok(rows)
 }
 
-fn size() -> Result<(u32, u32), Failure> {
-    let value = std::env::var("DSH_CUA_VIRTUAL_SCREEN_SIZE").unwrap_or_else(|_| "1280x720".into());
-    let invalid = ("INVALID_ARGUMENT", "Invalid virtual screen size");
-    let (w, h) = value.split_once('x').ok_or(invalid)?;
-    Ok((
-        w.parse().map_err(|_| invalid)?,
-        h.parse().map_err(|_| invalid)?,
-    ))
-}
-
 pub fn launch(
     worlds: &mut Registry,
     screen: &mut Option<Session>,
+    options: &VirtualScreen,
     params: &Value,
     check: Check<'_>,
 ) -> Result<Value, Failure> {
@@ -101,8 +92,7 @@ pub fn launch(
     let result = (|| {
         check()?;
         if screen.is_none() {
-            let (width, height) = size()?;
-            let next = Session::start(width, height, check)?;
+            let next = Session::start(options, check)?;
             let bus = Bus::connect(&next.atspi_address).map_err(|_| MISSING)?;
             worlds.virtual_screen.connect(bus);
             *screen = Some(next);
@@ -193,7 +183,12 @@ mod tests {
                 Ok(())
             }
         };
-        let result = launch(&mut worlds, &mut screen, &p, &check).unwrap();
+        let options = VirtualScreen::new(960, 540);
+        let result = launch(&mut worlds, &mut screen, &options, &p, &check).unwrap();
+        assert_eq!(
+            screen.as_ref().map(|s| (s.width, s.height)),
+            Some((960, 540))
+        );
         assert_eq!(result["appHandle"], h);
         assert_eq!(result["running"], true);
         assert!(worlds.current.bus().is_none());
@@ -292,10 +287,13 @@ mod tests {
             .unwrap();
         let p = serde_json::json!({"appHandle":h});
         assert_eq!(
-            launch(&mut worlds, &mut screen, &p, &|| Err((
-                "NATIVE_CANCELLED",
-                "cancel"
-            )))
+            launch(
+                &mut worlds,
+                &mut screen,
+                &VirtualScreen::new(800, 600),
+                &p,
+                &|| Err(("NATIVE_CANCELLED", "cancel"))
+            )
             .unwrap_err()
             .0,
             "NATIVE_CANCELLED"

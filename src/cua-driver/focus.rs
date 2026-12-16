@@ -1,14 +1,17 @@
-//! Foreground activation and verification for system input on the host desktop.
+//! Foreground activation and verification through an authoritative desktop
+//! backend. Accessibility supplies application windows and element identity;
+//! its per-toolkit ACTIVE state is not treated as compositor focus.
 use crate::{
-    apps::Failure,
-    capture::{self, Check, Placement, WindowFocus},
+    apps::{self, Failure},
+    atspi::Bus,
+    desktop::{self, Backend, Window},
     launch::Registry,
-    tree, visual,
+    tree,
     world::{Target, WorldId},
 };
 use serde_json::{json, Value};
 use std::{
-    thread,
+    collections::HashSet,
     time::{Duration, Instant},
 };
 
@@ -17,78 +20,282 @@ const LOST: Failure = ("APP_ACCESS_REVOKED", "Select the application again");
 const MISSING: Failure = ("WINDOW_NOT_FOUND", "Select one application window");
 const FOCUS_UNAVAILABLE: Failure = (
     "UNSUPPORTED_OPERATION",
-    "Cannot verify the foreground window; this requires an Umbriel session",
+    "Cannot identify one authoritative foreground window",
+);
+const ACTIVATION_FAILED: Failure = (
+    "FOREGROUND_FAILED",
+    "Cannot identify a unique desktop window for the selected accessible window",
 );
 const FOCUS_FAILED: Failure = (
     "FOREGROUND_FAILED",
-    "Could not bring the selected window to the foreground",
+    "The foreground window did not become the selected window",
 );
 pub const NOT_FOCUSED: Failure = (
     "WINDOW_NOT_FOCUSED",
-    "Target window is not in the foreground; call app.activate() before sending input",
+    "Target window is not in the foreground; bring it to the foreground before sending input",
 );
 
-fn observe(check: Check<'_>) -> Result<Option<WindowFocus>, Failure> {
-    match capture::focused_window(check) {
-        Ok(focus) => Ok(focus),
-        Err(error @ ("NATIVE_CANCELLED" | "NATIVE_TIMEOUT", _)) => Err(error),
-        Err(_) => Err(FOCUS_UNAVAILABLE),
+struct TargetWindow {
+    pid: u32,
+    rows: Vec<Value>,
+    app_ids: HashSet<String>,
+}
+
+impl TargetWindow {
+    fn read(
+        bus: &Bus,
+        peer: &str,
+        display_name: &str,
+        pid: u32,
+        executable: &str,
+        check: crate::capture::Check<'_>,
+    ) -> Result<Self, Failure> {
+        if bus.identity(peer) != Some((pid, executable.to_string())) {
+            return Err(LOST);
+        }
+        let root_name = bus
+            .name(peer, crate::atspi::ROOT)
+            .map_err(|_| FOCUS_UNAVAILABLE)?;
+        let rows = tree::window_rows(bus, peer, display_name, check)?;
+        let app_ids = apps::window_app_ids(executable, pid, &root_name);
+        Ok(Self { pid, rows, app_ids })
+    }
+
+    fn owns(&self, window: &Window) -> bool {
+        match window.pid {
+            Some(pid) => pid == self.pid,
+            None => window
+                .app_id
+                .as_deref()
+                .map(apps::identity_key)
+                .is_some_and(|app_id| self.app_ids.contains(&app_id)),
+        }
+    }
+
+    fn row(&self, id: &str) -> Result<&Value, Failure> {
+        let mut rows = self.rows.iter().filter(|row| row["windowId"] == id);
+        let row = rows.next().ok_or(MISSING)?;
+        if rows.next().is_some() {
+            return Err(FOCUS_UNAVAILABLE);
+        }
+        if row["isOnScreen"] != true {
+            return Err((
+                "WINDOW_CHANGED",
+                "Refresh the selected window; it is no longer on screen",
+            ));
+        }
+        Ok(row)
+    }
+
+    fn visible_rows(&self) -> impl Iterator<Item = &Value> {
+        self.rows.iter().filter(|row| row["isOnScreen"] == true)
     }
 }
 
-fn matches(focused: Option<&WindowFocus>, pid: u32, window: Option<&str>) -> bool {
-    focused.is_some_and(|focused| {
-        focused.pid == pid && window.is_none_or(|window| window == focused.id)
-    })
+fn active(windows: &[Window]) -> Result<Option<&Window>, Failure> {
+    let mut active = windows.iter().filter(|window| window.active);
+    let first = active.next();
+    if active.next().is_some() {
+        return Err(FOCUS_UNAVAILABLE);
+    }
+    Ok(first.filter(|window| !window.minimized))
 }
 
-/// Reject an operation before opening an input device if it cannot be
-/// delivered to the selected application or window.
-pub(crate) fn require_foreground(
+fn title(row: &Value) -> &str {
+    row["title"].as_str().unwrap_or_default()
+}
+
+fn dimension(row: &Value, name: &str) -> Option<u32> {
+    row["bounds"][name]
+        .as_u64()
+        .and_then(|value| u32::try_from(value).ok())
+}
+
+fn wlroots_confirms(
+    target: &TargetWindow,
+    windows: &[Window],
+    focused: &Window,
+    wanted: Option<&Value>,
+) -> Result<bool, Failure> {
+    if !target.owns(focused) || focused.title.is_empty() {
+        return Ok(false);
+    }
+    let same_title = windows
+        .iter()
+        .filter(|window| window.title == focused.title)
+        .count();
+    if same_title != 1 {
+        return Err(FOCUS_UNAVAILABLE);
+    }
+    let mut rows = target
+        .visible_rows()
+        .filter(|row| title(row) == focused.title);
+    let row = rows.next();
+    if rows.next().is_some() {
+        return Err(FOCUS_UNAVAILABLE);
+    }
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    Ok(wanted.is_none_or(|wanted| row["windowId"] == wanted["windowId"]))
+}
+
+fn x11_confirms(
+    target: &TargetWindow,
+    focused: &Window,
+    wanted: Option<&Value>,
+) -> Result<bool, Failure> {
+    if focused.pid != Some(target.pid) {
+        return Ok(false);
+    }
+    let Some(wanted) = wanted else {
+        return Ok(true);
+    };
+    let width = dimension(wanted, "width");
+    let height = dimension(wanted, "height");
+    let matches = |row: &&Value| {
+        title(row) == focused.title
+            && dimension(row, "width") == width
+            && dimension(row, "height") == height
+    };
+    let mut rows = target.rows.iter().filter(matches);
+    let Some(row) = rows.next() else {
+        return Ok(false);
+    };
+    if rows.next().is_some() {
+        return Err(FOCUS_UNAVAILABLE);
+    }
+    Ok(focused.width == width && focused.height == height && row["windowId"] == wanted["windowId"])
+}
+
+fn confirms(
+    target: &TargetWindow,
+    windows: &[Window],
+    focused: &Window,
+    wanted: Option<&Value>,
+) -> Result<bool, Failure> {
+    if focused.pid.is_some() {
+        x11_confirms(target, focused, wanted)
+    } else {
+        wlroots_confirms(target, windows, focused, wanted)
+    }
+}
+
+/// Reject an operation before opening an input device unless the selected
+/// application window is the single active window reported by the desktop.
+pub fn require_foreground(
+    bus: Option<&Bus>,
+    peer: &str,
+    display_name: &str,
     pid: u32,
+    executable: &str,
     window: Option<&str>,
-    check: Check<'_>,
+    check: crate::capture::Check<'_>,
 ) -> Result<(), Failure> {
-    if matches(observe(check)?.as_ref(), pid, window) {
+    let bus = bus.ok_or(LOST)?;
+    let target = TargetWindow::read(bus, peer, display_name, pid, executable, check)?;
+    let wanted = window.map(|id| target.row(id)).transpose()?;
+    let mut backend = desktop::open(check)?;
+    let windows = backend.windows(check)?;
+    let Some(focused) = active(&windows)? else {
+        return Err(NOT_FOCUSED);
+    };
+    if confirms(&target, &windows, focused, wanted)? {
         Ok(())
     } else {
         Err(NOT_FOCUSED)
     }
 }
 
-fn action(dispatched: bool, changed: bool, window: Option<Value>) -> Value {
+fn area(row: &Value) -> Option<u64> {
+    let width = u64::from(dimension(row, "width")?);
+    let height = u64::from(dimension(row, "height")?);
+    (width > 0 && height > 0).then_some(width.saturating_mul(height))
+}
+
+fn activation_window<'a>(
+    target: &TargetWindow,
+    windows: &'a [Window],
+    row: &Value,
+) -> Result<&'a Window, Failure> {
+    if windows.iter().any(|window| window.pid.is_some()) {
+        let eligible: Vec<_> = windows
+            .iter()
+            .filter(|window| window.pid == Some(target.pid) && !window.minimized)
+            .collect();
+        let exact: Vec<_> = eligible
+            .iter()
+            .copied()
+            .filter(|window| {
+                window.title == title(row)
+                    && window.width == dimension(row, "width")
+                    && window.height == dimension(row, "height")
+            })
+            .collect();
+        if exact.len() == 1 {
+            return Ok(exact[0]);
+        }
+        return match eligible.as_slice() {
+            [only] => Ok(*only),
+            _ => Err(ACTIVATION_FAILED),
+        };
+    }
+    let mut matching = windows
+        .iter()
+        .filter(|window| !window.minimized && window.title == title(row));
+    let candidate = matching.next().ok_or(ACTIVATION_FAILED)?;
+    if wlroots_confirms(target, windows, candidate, Some(row)) == Ok(true) {
+        Ok(candidate)
+    } else {
+        Err(ACTIVATION_FAILED)
+    }
+}
+
+fn row_for_active<'a>(
+    target: &'a TargetWindow,
+    windows: &[Window],
+    focused: &Window,
+) -> Option<&'a Value> {
+    target
+        .visible_rows()
+        .find(|row| confirms(target, windows, focused, Some(row)) == Ok(true))
+}
+
+fn action(dispatched: bool, changed: bool, window: Option<&Value>) -> Value {
     let mut result = json!({"dispatched": dispatched, "foregroundChanged": changed});
     if let Some(window) = window {
-        result["windowId"] = window;
+        result["windowId"] = window["windowId"].clone();
     }
     result
 }
 
-fn largest<'a>(rows: impl Iterator<Item = &'a Placement>) -> Option<&'a Placement> {
-    rows.filter(|row| row.verify().is_ok())
-        .max_by_key(|row| u64::from(row.width) * u64::from(row.height))
-}
-
-fn wait_for(id: &str, check: Check<'_>) -> Result<(), Failure> {
-    let deadline = Instant::now() + Duration::from_secs(1);
+fn wait_for(
+    backend: &mut dyn Backend,
+    id: &str,
+    check: crate::capture::Check<'_>,
+) -> Result<(), Failure> {
+    let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         check()?;
-        if observe(check)?
-            .as_ref()
-            .is_some_and(|focused| focused.id == id)
-        {
+        let windows = backend.windows(check)?;
+        if active(&windows)?.is_some_and(|window| window.id == id) {
             return Ok(());
         }
         if Instant::now() >= deadline {
             return Err(FOCUS_FAILED);
         }
-        thread::sleep(Duration::from_millis(20));
+        backend.wait(Duration::from_millis(20), check)?;
     }
 }
 
-/// Bring an application's selected window to the foreground on the Current
-/// Desktop. Only succeeds after Umbriel reports that exact window as focused.
-pub fn activate(worlds: &mut Registry, params: &Value, check: Check<'_>) -> Result<Value, Failure> {
+/// Bring an application's window to the foreground on the Current Desktop.
+/// Only a desktop backend that owns focus may authorize this operation, and
+/// success requires that backend to observe the selected window active.
+pub fn activate(
+    worlds: &mut Registry,
+    params: &Value,
+    check: crate::capture::Check<'_>,
+) -> Result<Value, Failure> {
     let handle = params["appHandle"].as_str().ok_or(ACCESS)?;
     let world = worlds.owner(handle).ok_or(ACCESS)?;
     if world.id() != WorldId::CurrentDesktop {
@@ -97,299 +304,221 @@ pub fn activate(worlds: &mut Registry, params: &Value, check: Check<'_>) -> Resu
             "Activation is available only on the Current Desktop",
         ));
     }
-    let (bus, app) = world.resolve(handle).ok_or(ACCESS)?;
-    let name = app.name.clone();
-    let authorization = app.authorization.clone();
+    let bus = world.bus().cloned();
+    let (_, app) = world.resolve(handle).ok_or(ACCESS)?;
+    let display_name = app.name.clone();
     let target = app.target.clone();
-    match target {
-        Target::Pending { .. } => Err(ACCESS),
-        Target::Visual { .. } => {
-            let pid = visual::verify(&target)?;
-            let rows = capture::windows(check)?;
-            if let Some(focused) = observe(check)?.filter(|focused| focused.pid == pid) {
-                let window = rows.iter().find_map(|row| {
-                    (row.pid == pid && row.id == focused.id).then(|| {
-                        visual::contract(WorldId::CurrentDesktop, &authorization, &name, row)
-                            ["windowId"]
-                            .clone()
-                    })
-                });
-                return Ok(action(false, false, window));
-            }
-            let placement = largest(rows.iter().filter(|row| row.pid == pid)).ok_or(MISSING)?;
-            capture::focus_window(&placement.id, check)?;
-            wait_for(&placement.id, check)?;
-            let window =
-                visual::contract(WorldId::CurrentDesktop, &authorization, &name, placement)
-                    ["windowId"]
-                    .clone();
-            Ok(action(true, true, Some(window)))
-        }
-        Target::Atspi {
-            peer,
-            path: _,
-            pid,
-            executable,
-        } => {
-            let bus = bus.ok_or(LOST)?;
-            if bus.identity(&peer) != Some((pid, executable)) {
-                return Err(LOST);
-            }
-            let rows = tree::window_rows(bus, &peer, &name, check)?;
-            let placements = capture::windows(check)?;
-            if let Some(focused) = observe(check)?.filter(|focused| focused.pid == pid) {
-                let window = rows.iter().find_map(|row| {
-                    let placement = capture::placement_for(&placements, pid, row)?;
-                    (placement.id == focused.id).then(|| row["windowId"].clone())
-                });
-                return Ok(action(false, false, window));
-            }
-            let (row, placement) = rows
-                .iter()
-                .filter(|row| row["isOnScreen"] == true)
-                .filter_map(|row| {
-                    capture::resolve(&placements, pid, row)
-                        .ok()
-                        .map(|placement| (row, placement))
-                })
-                .max_by_key(|(_, placement)| {
-                    u64::from(placement.width) * u64::from(placement.height)
-                })
-                .ok_or(MISSING)?;
-            capture::focus_window(&placement.id, check)?;
-            wait_for(&placement.id, check)?;
-            Ok(action(true, true, Some(row["windowId"].clone())))
+    let Target::Atspi {
+        peer,
+        pid,
+        executable,
+        ..
+    } = target
+    else {
+        return Err(match target {
+            Target::Pending { .. } => ACCESS,
+            Target::Visual { .. } => (
+                "UNSUPPORTED_OPERATION",
+                "Activation requires an accessibility window",
+            ),
+            Target::Atspi { .. } => unreachable!(),
+        });
+    };
+    let bus = bus.ok_or(LOST)?;
+    let target = TargetWindow::read(&bus, &peer, &display_name, pid, &executable, check)?;
+    let row = target
+        .visible_rows()
+        .filter_map(|row| area(row).map(|area| (row, area)))
+        .max_by_key(|(_, area)| *area)
+        .map(|(row, _)| row)
+        .ok_or(MISSING)?;
+    let mut backend = desktop::open(check)?;
+    let windows = backend.windows(check)?;
+    if let Some(focused) = active(&windows)? {
+        if confirms(&target, &windows, focused, None)? {
+            return Ok(action(
+                false,
+                false,
+                row_for_active(&target, &windows, focused),
+            ));
         }
     }
+    let chosen = activation_window(&target, &windows, row)?.clone();
+    backend.activate(&chosen, check)?;
+    wait_for(backend.as_mut(), &chosen.id, check)?;
+    Ok(action(true, true, Some(row)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        env, fs,
-        os::unix::{fs::PermissionsExt, net::UnixListener},
-        path::PathBuf,
-    };
-    const WORK: &str = "0123456789abcdef0123456789abcdef";
 
-    struct Env {
-        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    }
-    impl Env {
-        fn new() -> Self {
-            let keys = [
-                "PATH",
-                "WAYLAND_DISPLAY",
-                "XDG_RUNTIME_DIR",
-                "UMBRIEL_SOCKET",
-                "UMBRIEL_TEST_LOG",
-                "UMBRIEL_TEST_FOCUS",
-                "UMBRIEL_TEST_WINDOWS",
-            ];
-            Self {
-                saved: keys
-                    .into_iter()
-                    .map(|key| (key, env::var_os(key)))
-                    .collect(),
-            }
-        }
-    }
-    impl Drop for Env {
-        fn drop(&mut self) {
-            for (key, value) in &self.saved {
-                match value {
-                    Some(value) => env::set_var(key, value),
-                    None => env::remove_var(key),
-                }
-            }
-        }
-    }
-
-    struct Fixture {
-        _env: Env,
-        dir: PathBuf,
-        log: PathBuf,
-        focus: PathBuf,
-        _listener: UnixListener,
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.dir);
-        }
-    }
-
-    fn fixture(pid: u32, active: &str) -> Fixture {
-        let dir = env::temp_dir().join(format!(
-            "dsh-cua-focus-{}-{}",
-            std::process::id(),
-            crate::world::nonce().unwrap()
-        ));
-        let bin = dir.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        let socket = dir.join("umbriel-wayland-9.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let log = dir.join("calls");
-        let focus = dir.join("focus.json");
-        let windows = dir.join("windows.json");
-        fs::write(&log, b"").unwrap();
-        fs::write(&focus, active).unwrap();
-        fs::write(
-            &windows,
-            format!(
-                r#"[{{"id":"{WORK}","pid":{pid},"title":"Editor","w":843,"h":914,"x":857,"y":40,"visible":true,"xwayland":false}}]"#
-            ),
-        )
-        .unwrap();
-        let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$UMBRIEL_TEST_LOG\"\ncase \"$1\" in\nfocused-window) cat \"$UMBRIEL_TEST_FOCUS\" ;;\nwindows) cat \"$UMBRIEL_TEST_WINDOWS\" ;;\nmsg)\n  if [ \"$2\" = window-focus ]; then printf '%s\\n' '{{\"id\":\"{WORK}\",\"pid\":{pid},\"focused\":true}}' > \"$UMBRIEL_TEST_FOCUS\"; fi\n  printf '[]\\n' ;;\n*) exit 2 ;;\nesac\n"
-        );
-        let program = bin.join("umbriel");
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        let env = Env::new();
-        let mut path = bin.into_os_string();
-        path.push(":");
-        path.push(env::var_os("PATH").unwrap_or_default());
-        env::set_var("PATH", path);
-        env::set_var("WAYLAND_DISPLAY", "wayland-9");
-        env::set_var("XDG_RUNTIME_DIR", &dir);
-        env::set_var("UMBRIEL_SOCKET", &socket);
-        env::set_var("UMBRIEL_TEST_LOG", &log);
-        env::set_var("UMBRIEL_TEST_FOCUS", &focus);
-        env::set_var("UMBRIEL_TEST_WINDOWS", &windows);
-        Fixture {
-            _env: env,
-            dir,
-            log,
-            focus,
-            _listener: listener,
-        }
-    }
-
-    fn visual_world(pid: u32, exe: &str) -> (Registry, String) {
-        let (start_ticks, _) = visual::process(pid).unwrap();
-        let mut worlds = Registry::default();
-        let handle = worlds
-            .current
-            .select(
-                Target::Visual {
-                    pid,
-                    start_ticks,
-                    executable: exe.into(),
-                    app: "test".into(),
-                },
-                "Editor".into(),
-                "authorized",
-            )
-            .unwrap();
-        (worlds, handle)
-    }
-
-    #[test]
-    fn foreground_match_checks_pid_and_optional_window() {
-        let focus = WindowFocus {
-            id: WORK.into(),
+    fn target_with_rows(rows: Vec<Value>) -> TargetWindow {
+        TargetWindow {
             pid: 7,
-        };
-        assert!(matches(Some(&focus), 7, None));
-        assert!(matches(Some(&focus), 7, Some(WORK)));
-        assert!(!matches(Some(&focus), 7, Some("other")));
-        assert!(!matches(Some(&focus), 8, None));
-        assert!(!matches(None, 7, None));
+            rows,
+            app_ids: HashSet::from(["editor".to_string()]),
+        }
+    }
+
+    fn row(id: &str, label: &str, width: u64, height: u64) -> Value {
+        json!({
+            "windowId": id,
+            "title": label,
+            "isOnScreen": true,
+            "bounds": {"x": 0, "y": 0, "width": width, "height": height}
+        })
+    }
+
+    fn wl(app: &str, label: &str, active: bool) -> Window {
+        Window {
+            id: "wlr:1".into(),
+            title: label.into(),
+            app_id: Some(app.into()),
+            pid: None,
+            active,
+            minimized: false,
+            width: None,
+            height: None,
+        }
+    }
+
+    fn x11(pid: u32, label: &str, width: u32, height: u32, active: bool) -> Window {
+        Window {
+            id: "x11:1".into(),
+            title: label.into(),
+            app_id: None,
+            pid: Some(pid),
+            active,
+            minimized: false,
+            width: Some(width),
+            height: Some(height),
+        }
     }
 
     #[test]
-    fn activation_uses_umbriel_and_rejects_unfocused_system_input() {
-        let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let pid = std::process::id();
-        let exe = visual::process(pid).unwrap().1;
-        let fixture = fixture(
-            pid,
-            &format!(r#"{{"id":"other","pid":{},"focused":true}}"#, pid + 1),
-        );
-        let (mut worlds, handle) = visual_world(pid, &exe);
-        let authorization = worlds
-            .current
-            .resolve(&handle)
-            .unwrap()
-            .1
-            .authorization
-            .clone();
-        let check = || Ok(());
+    fn exactly_one_active_window_is_authoritative() {
+        let wl = wl("editor", "Draft", true);
+        assert_eq!(active(std::slice::from_ref(&wl)), Ok(Some(&wl)));
+        let mut second = wl.clone();
+        second.id = "wlr:2".into();
+        assert_eq!(active(&[wl.clone(), second]), Err(FOCUS_UNAVAILABLE));
+        assert_eq!(active(&[]), Ok(None));
+        let mut hidden = wl;
+        hidden.minimized = true;
+        assert_eq!(active(&[hidden]), Ok(None));
+    }
 
-        let mut current = None;
-        let input = json!({"appHandle":handle,"text":"unfocused","useSystemInput":true});
+    #[test]
+    fn wlroots_requires_matching_app_id_unique_title_and_selected_row() {
+        let row_a = row("a", "Draft", 800, 600);
+        let row_b = row("b", "Preview", 800, 600);
+        let target = target_with_rows(vec![row_a.clone(), row_b.clone()]);
+        let focused = wl("editor", "Draft", true);
+        let windows = vec![focused.clone()];
         assert_eq!(
-            crate::input::route(&mut worlds, None, &mut current, "typeText", &input, &check),
-            Err(NOT_FOCUSED)
+            wlroots_confirms(&target, &windows, &focused, None),
+            Ok(true)
         );
-        assert!(
-            current.is_none(),
-            "focus rejection must precede device open"
+        assert_eq!(
+            wlroots_confirms(&target, &windows, &focused, Some(&row_a)),
+            Ok(true)
         );
+        assert_eq!(
+            wlroots_confirms(&target, &windows, &focused, Some(&row_b)),
+            Ok(false)
+        );
+        let wrong = wl("other", "Draft", true);
+        assert_eq!(
+            wlroots_confirms(&target, std::slice::from_ref(&wrong), &wrong, None),
+            Ok(false)
+        );
+        let mut duplicate = focused.clone();
+        duplicate.id = "wlr:2".into();
+        assert_eq!(
+            wlroots_confirms(
+                &target,
+                &[focused.clone(), duplicate.clone()],
+                &focused,
+                None
+            ),
+            Err(FOCUS_UNAVAILABLE)
+        );
+        let missing = row("a", "Stale", 800, 600);
+        assert_eq!(
+            wlroots_confirms(&target_with_rows(vec![missing]), &windows, &focused, None),
+            Ok(false)
+        );
+    }
 
-        let result = activate(&mut worlds, &json!({"appHandle":handle}), &check);
-        let diagnostics = || {
-            (
-                result.clone(),
-                fs::read_to_string(&fixture.log).unwrap_or_default(),
-                fs::read_to_string(&fixture.focus).unwrap_or_default(),
-            )
-        };
-        let (result, calls, focus) = diagnostics();
-        assert!(
-            result.is_ok(),
-            "result={result:?} calls={calls:?} focus={focus:?}"
-        );
-        let result = result.unwrap();
-        let placement = Placement {
-            id: WORK.into(),
-            pid,
-            title: "Editor".into(),
-            app: "test".into(),
-            x: 857,
-            y: 40,
-            width: 843,
-            height: 914,
-            visible: true,
-            native: true,
-        };
-        let expected = visual::contract(
-            WorldId::CurrentDesktop,
-            &authorization,
-            "Editor",
-            &placement,
-        )["windowId"]
-            .clone();
+    #[test]
+    fn x11_checks_pid_and_exact_row_geometry_when_window_selected() {
+        let row_a = row("a", "Draft", 800, 600);
+        let row_b = row("b", "Draft", 801, 600);
+        let target = target_with_rows(vec![row_a.clone(), row_b.clone()]);
+        let focused = x11(7, "Draft", 800, 600, true);
+        assert_eq!(x11_confirms(&target, &focused, None), Ok(true));
+        assert_eq!(x11_confirms(&target, &focused, Some(&row_a)), Ok(true));
+        assert_eq!(x11_confirms(&target, &focused, Some(&row_b)), Ok(false));
+        let other_pid = x11(8, "Draft", 800, 600, true);
+        assert_eq!(x11_confirms(&target, &other_pid, None), Ok(false));
+        let duplicate_target = target_with_rows(vec![row_a.clone(), row_a.clone()]);
         assert_eq!(
-            result,
-            json!({"dispatched":true,"foregroundChanged":true,"windowId":expected})
+            x11_confirms(&duplicate_target, &focused, Some(&row_a)),
+            Err(FOCUS_UNAVAILABLE)
         );
-        let calls = fs::read_to_string(&fixture.log).unwrap();
-        assert!(calls
-            .lines()
-            .any(|line| line == format!("msg window-focus {WORK}")));
-        assert!(require_foreground(pid, Some(WORK), &check).is_ok());
-        assert_eq!(
-            require_foreground(pid, Some("other"), &check),
-            Err(NOT_FOCUSED)
-        );
+    }
 
-        fs::write(
-            &fixture.focus,
-            format!(r#"{{"id":"{WORK}","pid":{pid},"focused":true}}"#),
-        )
-        .unwrap();
-        fs::write(&fixture.log, b"").unwrap();
-        let result = activate(&mut worlds, &json!({"appHandle":handle}), &check).unwrap();
+    #[test]
+    fn activation_never_guesses_between_ambiguous_wlroots_windows() {
+        let first = row("a", "Draft", 800, 600);
+        let target = target_with_rows(vec![first.clone()]);
+        let focused = wl("editor", "Draft", false);
         assert_eq!(
-            result,
-            json!({"dispatched":false,"foregroundChanged":false,"windowId":expected})
+            activation_window(&target, std::slice::from_ref(&focused), &first),
+            Ok(&focused)
         );
-        assert!(!fs::read_to_string(&fixture.log)
-            .unwrap()
-            .lines()
-            .any(|line| line.starts_with("msg ")));
+        let mut duplicate = focused.clone();
+        duplicate.id = "wlr:2".into();
+        assert_eq!(
+            activation_window(&target, &[focused.clone(), duplicate], &first),
+            Err(ACTIVATION_FAILED)
+        );
+        let other_app = wl("other", "Draft", false);
+        assert_eq!(
+            activation_window(&target, &[focused.clone(), other_app], &first),
+            Err(ACTIVATION_FAILED)
+        );
+        let ambiguous = target_with_rows(vec![first.clone(), row("b", "Draft", 600, 400)]);
+        assert_eq!(
+            activation_window(&ambiguous, std::slice::from_ref(&focused), &first),
+            Err(ACTIVATION_FAILED)
+        );
+        let stale_row = row("a", "Other", 800, 600);
+        assert_eq!(
+            activation_window(&target, &[focused], &stale_row),
+            Err(ACTIVATION_FAILED)
+        );
+    }
+
+    #[test]
+    fn x11_activation_uses_exact_window_or_a_single_process_candidate() {
+        let selected = row("a", "Draft", 800, 600);
+        let target = target_with_rows(vec![selected.clone()]);
+        let only = x11(7, "Renamed", 800, 600, false);
+        assert_eq!(
+            activation_window(&target, std::slice::from_ref(&only), &selected),
+            Ok(&only)
+        );
+        let exact = x11(7, "Draft", 800, 600, false);
+        let other = x11(7, "Preview", 400, 300, false);
+        assert_eq!(
+            activation_window(&target, &[other.clone(), exact.clone()], &selected),
+            Ok(&exact)
+        );
+        assert_eq!(
+            activation_window(&target, &[only, other], &selected),
+            Err(ACTIVATION_FAILED)
+        );
     }
 }

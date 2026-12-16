@@ -1,6 +1,7 @@
 use crate::{
     apps::Failure,
     atspi::{Bus, ACCESSIBLE, ROOT},
+    visual::Source,
     world::{digest, nonce, Target, Worlds},
 };
 use serde_json::{json, Value};
@@ -444,10 +445,6 @@ pub fn screenshot(
     else {
         return Err(ACCESS);
     };
-    let source: &dyn crate::visual::Source = match id {
-        WorldId::CurrentDesktop => &crate::visual::Desktop,
-        WorldId::VirtualScreen => session.ok_or(LOST)?,
-    };
     let bus = bus.ok_or(LOST)?;
     let client = Client { bus, peer, check };
     let locate = || {
@@ -476,7 +473,7 @@ pub fn screenshot(
         Ok(item.row.clone())
     };
     let row = locate()?;
-    if id == WorldId::CurrentDesktop && crate::portal::selected() {
+    if id == WorldId::CurrentDesktop {
         let dimension = |k: &str| {
             row["bounds"][k]
                 .as_i64()
@@ -491,13 +488,14 @@ pub fn screenshot(
         }
         return Ok(result);
     }
-    let placement = capture::resolve(&source.windows(check)?, *pid, &row)?;
-    let bytes = source.capture(&placement, limit, check)?;
+    let session = session.ok_or(LOST)?;
+    let placement = capture::resolve(&session.windows(check)?, *pid, &row)?;
+    let bytes = crate::visual::Source::capture(session, &placement, limit, check)?;
     let mut captured = row.clone();
     captured["bounds"] = placement.bounds();
     let result = capture::screenshot(&bytes, &captured)?;
     let again = locate()?;
-    let after = capture::resolve(&source.windows(check)?, *pid, &again)?;
+    let after = capture::resolve(&session.windows(check)?, *pid, &again)?;
     if row != again || after != placement {
         return Err(capture::CHANGED);
     }

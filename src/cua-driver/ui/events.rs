@@ -19,17 +19,11 @@ pub struct Ui {
     pub preview: Preview,
 }
 
-impl Default for Ui {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Ui {
-    pub fn new() -> Self {
+    pub fn new(indicator: bool, preview: bool) -> Self {
         Self {
-            annotations: Annotations::new(),
-            preview: Preview::new(),
+            annotations: Annotations::new(indicator),
+            preview: Preview::new(preview),
         }
     }
 

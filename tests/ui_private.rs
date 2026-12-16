@@ -1,6 +1,10 @@
 //! Private overlay daemon regressions. These only use headless Sway and fake
-//! grim/umbriel fixtures; they never connect to the user's desktop.
-use dsh_cua_linux_driver::{capture, session::Session, ui::client::Annotations};
+//! grim fixtures; they never connect to the user's desktop.
+use dsh_cua_linux_driver::{
+    capture,
+    session::{Session, VirtualScreen},
+    ui::client::Annotations,
+};
 use image::{ImageFormat, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::{
@@ -149,23 +153,13 @@ fn is_black(pixel: &Rgba<u8>) -> bool {
 
 #[test]
 #[ignore = "requires private headless Sway, grim and shell fixtures"]
-fn indicator_border_pointer_follow_clear_on_private_sway() {
+fn indicator_border_pointer_and_clear_on_private_sway() {
     let _serial = ENV_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let host = Session::start(320, 240, &checked).unwrap();
+    let host = Session::start(&VirtualScreen::new(320, 240), &checked).unwrap();
     let runtime = host.runtime().to_owned();
-    let windows_json = runtime.join("windows.json");
-    fs::write(&windows_json, "[]\n").unwrap();
-    let windows_script = runtime.join("windows.sh");
-    script(
-        &windows_script,
-        &format!("#!/bin/sh\ncat '{}'\n", windows_json.display()),
-    );
     let socket = runtime.join("indicator.sock");
     let mut command = ui_command(&host);
-    command
-        .arg("indicator")
-        .arg(&socket)
-        .env("DSH_CUA_UMBRIEL", &windows_script);
+    command.arg("indicator").arg(&socket);
     let mut guard = Guard(command.spawn().unwrap());
     let mut connection = connect_when_ready(&mut guard.0, &socket);
     send(
@@ -176,21 +170,6 @@ fn indicator_border_pointer_follow_clear_on_private_sway() {
     wait_for(&mut guard.0, "hint border", || {
         let image = screenshot(&host);
         blue(image.get_pixel(70, 31)) && is_black(image.get_pixel(70, 60))
-    });
-    // The poller now finds the real rect, moving the frame and discarding the
-    // stale hint position. An invalid/partial list is treated as no window.
-    fs::write(
-        &windows_json,
-        json!([{"pid":4242,"title":"fixture","w":100,"h":60,"x":40,"y":50,
-                "visible":true,"minimized":false}])
-        .to_string(),
-    )
-    .unwrap();
-    wait_for(&mut guard.0, "followed border", || {
-        let image = screenshot(&host);
-        blue(image.get_pixel(90, 51))
-            && is_black(image.get_pixel(70, 31))
-            && is_black(image.get_pixel(90, 80))
     });
     send(
         &mut connection,
@@ -203,7 +182,7 @@ fn indicator_border_pointer_follow_clear_on_private_sway() {
     send(&mut connection, json!({"kind":"clear"}));
     wait_for(&mut guard.0, "clear", || {
         let image = screenshot(&host);
-        is_black(image.get_pixel(90, 51))
+        is_black(image.get_pixel(70, 31))
             && (96..=104).all(|x| (96..=104).all(|y| is_black(image.get_pixel(x, y))))
     });
     drop(connection);
@@ -218,10 +197,10 @@ fn rgba(width: u32, height: u32, color: [u8; 4]) -> RgbaImage {
 }
 
 #[test]
-#[ignore = "requires private headless Sway and fake grim/umbriel fixtures"]
+#[ignore = "requires private headless Sway and fake grim fixtures"]
 fn preview_paints_captures_focuses_and_closes_on_private_sway() {
     let _serial = ENV_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let host = Session::start(320, 240, &checked).unwrap();
+    let host = Session::start(&VirtualScreen::new(320, 240), &checked).unwrap();
     let runtime = host.runtime().to_owned();
     let fakebin = runtime.join("fakebin");
     fs::create_dir(&fakebin).unwrap();
@@ -249,11 +228,6 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
             window_png.display()
         ),
     );
-    let outputs = runtime.join("outputs.sh");
-    script(
-        &outputs,
-        "#!/bin/sh\nprintf '%s\\n' '[{\"focused\":true,\"enabled\":true,\"logical_size\":{\"width\":320,\"height\":240},\"scale\":1}]'\n",
-    );
     let control = runtime.join("preview.sock");
     let virtual_runtime = runtime.join("virtual-fixture");
     fs::create_dir(&virtual_runtime).unwrap();
@@ -268,14 +242,13 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
         .arg("160")
         .arg("90")
         .arg(&control)
-        .env("DSH_CUA_UMBRIEL", &outputs)
         .env("PATH", env::join_paths(paths).unwrap());
     let mut guard = Guard(command.spawn().unwrap());
     let mut connection = connect_when_ready(&mut guard.0, &control);
     wait_for(&mut guard.0, "red virtual screen", || {
         let image = screenshot(&host);
         let content = image.get_pixel(160, 120);
-        let strip = image.get_pixel(160, 15);
+        let strip = image.get_pixel(160, 40);
         content[0] > 220 && content[1] < 30 && strip[0] > 10 && strip[2] > strip[0]
     });
     let text = fs::read_to_string(&region_log).unwrap();
@@ -348,28 +321,18 @@ fn wait_for_screen(session: &Session, what: &str, mut ready: impl FnMut(&RgbaIma
 #[ignore = "requires private headless Sway, grim and the rust UI binary"]
 fn annotations_client_recovers_after_an_indicator_crash() {
     let _serial = ENV_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let host = Session::start(320, 240, &checked).unwrap();
+    let host = Session::start(&VirtualScreen::new(320, 240), &checked).unwrap();
     let runtime = host.runtime().to_owned();
-    let failing_umbriel = runtime.join("no-windows.sh");
-    script(&failing_umbriel, "#!/bin/sh\nexit 1\n");
     let display = host.display().unwrap().to_owned();
-    let env = EnvGuard::new(&[
-        "XDG_RUNTIME_DIR",
-        "WAYLAND_DISPLAY",
-        "DSH_CUA_INDICATOR",
-        "DSH_CUA_UI_BIN",
-        "DSH_CUA_UMBRIEL",
-    ]);
+    let env = EnvGuard::new(&["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "DSH_CUA_UI_BIN"]);
     env.set("XDG_RUNTIME_DIR", Some(runtime.as_os_str()));
     env.set("WAYLAND_DISPLAY", Some(OsStr::new(&display)));
-    env.set("DSH_CUA_INDICATOR", None);
     env.set(
         "DSH_CUA_UI_BIN",
         Some(OsStr::new(env!("CARGO_BIN_EXE_dsh-cua-ui"))),
     );
-    env.set("DSH_CUA_UMBRIEL", Some(failing_umbriel.as_os_str()));
 
-    let mut client = Annotations::new();
+    let mut client = Annotations::new(true);
     assert!(client.available());
     client.pointer(100.0, 100.0, "click");
     wait_for_screen(&host, "first indicator pointer", |image| {

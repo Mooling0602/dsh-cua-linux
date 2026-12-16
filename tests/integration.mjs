@@ -4,12 +4,24 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const [directory, selector] = process.argv.slice(2)
+const [directory, selector, mode] = process.argv.slice(2)
 assert(isAbsolute(directory ?? ''), 'Expected the absolute path to the installed Linux plugin')
 assert(/^[1-9]\d*$/.test(selector) && Number(selector) <= 0x7fffffff, 'Expected the fixture PID')
+assert(mode === undefined || mode === '--private-focus')
+if (mode === '--private-focus') {
+  // Only desktop_private.rs supplies this environment. A headless compositor
+  // does not isolate /dev/uinput, so system input stays blocked throughout.
+  const runtime = process.env.XDG_RUNTIME_DIR
+  assert.match(runtime, /^\/tmp\/dsh-cua-umbriel-[a-f0-9]+$/)
+  assert.equal(dirname(process.env.WAYLAND_DISPLAY), runtime)
+  assert.match(basename(process.env.WAYLAND_DISPLAY), /^wayland-\d+$/)
+  assert.equal(process.env.DBUS_SESSION_BUS_ADDRESS, `unix:path=${runtime}/session`)
+  assert.equal(process.env.AT_SPI_BUS_ADDRESS, `unix:path=${runtime}/accessibility`)
+  assert(!process.env.DISPLAY && !process.env.WAYLAND_SOCKET && !process.env.CUA_TEST_PORTAL_WINDOW)
+}
 const installed = createRequire(join(directory, 'package.json'))
 const cua = createRequire(installed.resolve('@deepseek-ai/dsh-cua/package.json'))
 const load = name => import(pathToFileURL(cua.resolve(`@deepseek-ai/${name}`)))
@@ -42,10 +54,12 @@ async function exercise(ctx) {
   }
   const plugin = await import(pathToFileURL(installed.resolve(installed('./package.json').name)))
   await ctx.plugin((await load('dsh-sandbox-local')).default)
-  // The test already runs inside an isolated desktop container, like the
-  // upstream composition fixture. This policy is local to this test Context.
+  // This policy is local to the test Context. Only run trusted fixture code:
+  // a private desktop and bus do not isolate files or kernel input devices.
   await ctx.plugin((await load('dsh-sandbox-policy')).default, { workspaceRoot: home, mode: 'danger-full-access' })
-  const standard = await ctx.plugin(plugin, {})
+  const options = { blockSystemInput: true, ...(mode === '--private-focus'
+    ? { indicator: false, preview: false } : {}) }
+  const standard = await ctx.plugin(plugin, options)
   const program = await ctx.agents.create({ sessionId: 'cua-linux-standard', meta: { cwd: home } })
   assert(ctx.tools.get('cua_run_code', program.agent), 'Missing standard CUA tool')
   const code = `const caps = await cua.getCapabilities(); const apps = await cua.listApps();
@@ -60,11 +74,12 @@ async function exercise(ctx) {
   console.log('cua_run_code: Linux application discovery passed')
   await program.dispose()
   await standard.dispose()
-  const mounted = await ctx.plugin(plugin, { agentPreset: false, blockSystemInput: true,
+  const mounted = await ctx.plugin(plugin, { ...options, agentPreset: false,
     screenshotTarget: { longEdge: 1024, maxBytes: 1024 * 1024 } })
   assert.equal(ctx.computerUse.providerName, 'dsh-cua')
   assert(ctx.get('cuaAccess'), 'Missing native application consent service')
   const status = await ctx.cuaAccess.systemStatus()
+  if (mode === '--private-focus') assert.equal(status.screenRecording, false)
   assert.equal(typeof status.screenRecording, 'boolean')
   assert.deepEqual(status, {
     platform: 'linux', accessibility: true, screenRecording: status.screenRecording, helper: { name: 'AT-SPI' },
@@ -122,11 +137,21 @@ async function exercise(ctx) {
   const windows = await call(agent, 'listWindows', { appHandle })
   assert.equal(windows.length, 1, 'Expected exactly one fixture window')
   const target = { appHandle, windowId: windows[0].windowId }
+  if (mode === '--private-focus') {
+    assert.equal(windows[0].title, 'DSH CUA Headless Alpha')
+    assert.equal(status.screenRecording, false)
+    await call(agent, 'screenshot', target, /UNSUPPORTED_OPERATION/)
+    for (const changed of [true, false]) {
+      const result = await call(agent, 'activate', { appHandle })
+      assert.equal(result.dispatched, changed)
+      assert.equal(result.foregroundChanged, changed)
+    }
+  }
   await call(agent, 'getState', { ...target, windowId: 'not-this-window' }, /WINDOW_NOT_FOUND/)
   await call(agent, 'screenshot', { ...target, windowId: 'not-this-window' }, /WINDOW_NOT_FOUND/)
   const before = await call(agent, 'getState', target)
-  if (process.env.CUA_TEST_VERIFIED_WINDOW === '1') {
-    assert(status.screenRecording, 'Missing verified capture backend')
+  if (process.env.CUA_TEST_PORTAL_WINDOW === '1') {
+    assert(status.screenRecording, 'Missing portal capture backend')
     console.log('Window bounds:', windows[0].bounds)
     const image = await call(agent, 'screenshot', target)
     assert.equal(image.windowId, target.windowId)
@@ -148,17 +173,9 @@ async function exercise(ctx) {
   assert(ok, 'No OK button in the refreshed fixture tree')
   const actions = await call(agent, 'listActions', { ...target, snapshotId: after.snapshotId, elementId: ok[1] })
   assert(actions.some(name => name.toLowerCase() === 'click'))
-  let click
-  if (process.env.CUA_TEST_OK_PIXEL) {
-    assert.equal(process.env.CUA_TEST_VERIFIED_WINDOW, '1')
-    const [x, y] = process.env.CUA_TEST_OK_PIXEL.split(',').map(Number)
-    await call(agent, 'screenshot', target)
-    click = await call(agent, 'click', { ...target, x, y })
-  } else {
-    click = await call(agent, 'invoke', {
-      ...target, snapshotId: after.snapshotId, elementId: ok[1],
-    })
-  }
+  const click = await call(agent, 'invoke', {
+    ...target, snapshotId: after.snapshotId, elementId: ok[1],
+  })
   assert(ActionResult.parse(click).dispatched, 'OK was not dispatched')
   assert.equal(prompts, 2)
   await second.dispose()

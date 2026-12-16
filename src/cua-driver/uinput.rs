@@ -52,8 +52,13 @@ pub struct Device<D: Sink = VirtualDevice> {
 }
 
 impl Device {
-    pub fn open() -> Result<Self, Failure> {
-        Self::create().map_err(|_| DEVICE)
+    pub fn open(check: Check<'_>) -> Result<Self, Failure> {
+        let device = Self::create().map_err(|_| DEVICE)?;
+        // Desktop input stacks discover a new uinput device asynchronously.
+        // Events emitted in the discovery window can be dropped before the
+        // compositor adds the device to its seat.
+        crate::input::wait(250, check)?;
+        Ok(device)
     }
     fn create() -> io::Result<Self> {
         let builder = |name: &'static str| -> io::Result<_> {

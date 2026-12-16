@@ -1,6 +1,6 @@
 # Linux CUA 后端：从 Python 完整重写为 Rust
 
-**交接状态：Rust 后端是当前工作树的默认构建，源码位于 [src/cua-driver](src/cua-driver/)；[flake.nix](flake.nix) 的默认包与 [nix/default.nix](nix/default.nix) 均使用 [nix/cua-driver.nix](nix/cua-driver.nix)。旧 Python 源码、Python 包装器、`pyproject.toml` 与已替代的 unittest 已删除，需要查阅时从 `main@7651eb7` 或远程主分支获取。Rust 实现另有私有 D-Bus、无头 Sway、Zenity、假 grim/umbriel 和假设备回归。用户已在真实 Umbriel Wayland 会话、DSH Desktop 0.3.0-rc.2、提交 `7010bca` 上实测当前桌面 AT-SPI 读树、`setValue`、前台系统文本输入、鼠标点击和 `Ctrl+S` 保存，以及虚拟屏启动应用与输入通过；同一轮发现虚拟屏预览未回收、非前台系统输入误报成功及窗口坐标信息不一致，工作树正在修复且尚未真实桌面复测，真实 Portal 和实际桌面拖动仍未测试；当前改动未提交，R7a 的完整环境验收仍未完成。** 工作分支为 `refactor!`，对照基线为 `main` 上的 `7651eb7c0f47c1ec96e1076617737a1452d330a9`。版本以本仓库 [package.json](package.json) 锁定的 `@deepseek-ai/dsh-cua@0.3.0-rc.2` 为准，不以开发机正在运行的 DSH 版本为准。
+**交接状态：Rust 后端是当前工作树的默认构建，源码位于 [src/cua-driver](src/cua-driver/)；[flake.nix](flake.nix) 的默认包与 [nix/default.nix](nix/default.nix) 均使用 [nix/cua-driver.nix](nix/cua-driver.nix)。旧 Python 源码、Python 包装器、`pyproject.toml` 与已替代的 unittest 已删除，需要查阅时从 `main@7651eb7` 或远程主分支获取。Rust 实现另有私有 D-Bus、无头 Sway、headless Umbriel、Zenity、假 grim 和假设备回归。用户此前在真实 Umbriel Wayland 会话、DSH Desktop 0.3.0-rc.2、提交 `7010bca` 上实测发现的虚拟屏预览回收、非前台系统输入与窗口坐标问题已在 `86a60f027543ea93aed27ef2acc98a8a28322d1b` 修复；随后维护反馈 Umbriel 不应是必需依赖且其二进制识别不可靠。当前工作树已移除运行与打包中的 Umbriel 专属依赖：Current Desktop 的窗口来源是 AT-SPI 应用，截图默认只走 XDG Portal，焦点与激活改走项目内部桌面后端。现有后端是完整 X11 会话的 EWMH，以及 Wayland 会话明确通告时的 wlroots foreign-toplevel 协议；不调用 Umbriel/wlrctl 命令，不读取 Umbriel 专属套接字。wlroots 后端需要应用归属和标题无歧义，无法确认时拒绝；AT-SPI 的 `ACTIVE` 不再作为焦点权威。该实现尚未提交；已用私有 headless Umbriel 完成真实协议与驱动的离屏激活、幂等和失焦拒绝回归，全程未操作用户桌面。真实 X11 EWMH 桌面、GNOME/KDE Wayland、真实 Portal/uinput、实际桌面拖动与缩放输出仍未验收，R7a 的完整环境验收仍未完成。** 工作分支为 `refactor!`，对照基线为 `main` 上的 `7651eb7c0f47c1ec96e1076617737a1452d330a9`。版本以本仓库 [package.json](package.json) 锁定的 `@deepseek-ai/dsh-cua@0.3.0-rc.2` 为准，不以开发机正在运行的 DSH 版本为准。
 
 ## 交付范围
 
@@ -20,12 +20,12 @@
 
 ### Host 与 driver
 
-以 [createChannel](src/index.ts)、`main@7651eb7` 的 Python CLI/方法分组（历史对照）和目标版本打过补丁的 Host schema 共同核对。不要把上层 `cua_run_code` 对象 API 当成 stdin 协议。
+以 [createChannelFactory](src/index.ts)、`main@7651eb7` 的 Python CLI/方法分组（历史对照）和目标版本打过补丁的 Host schema 共同核对。不要把上层 `cua_run_code` 对象 API 当成 stdin 协议。
 
 | 边界 | 必须保持的行为 |
 | --- | --- |
-| 进程 | 每条私有通道一个 driver；参数依次为 `axTimeoutMs maxResponseBytes [screenshotTimeoutMs]`，安装测试只传前两个。处理 EOF、SIGTERM、子进程退出与空闲清理。 |
-| JSONL | stdin 为 `{id,method,params}` 或取消帧；stdout 只写单行 `{id,result}` 或 `{id,error:{code,message}}`，原样回传 id，及时 flush。日志走 stderr，不记录截图、树、输入文本或完整环境。 |
+| 进程 | 每条私有通道一个 driver；不再传位置参数。插件先向 stdin 写入唯一一行 `{type:"hello",protocol:1,config}`，传递超时、响应上限与 Linux 显示配置；含换行最多 8192 字节，失败即退出，成功无单独应答。处理 EOF、SIGTERM、子进程退出与空闲清理。 |
+| JSONL | 首帧之后 stdin 为 `{id,method,params}` 或取消帧；stdout 只写单行 `{id,result}` 或 `{id,error:{code,message}}`，原样回传 id，及时 flush。日志走 stderr，不记录截图、树、输入文本或完整环境。 |
 | 时限和错误 | 一个在途请求，执行期间仍能感知取消；取消帧不作为新业务请求。按 UTF-8 编码后含换行的字节数检查上限，超限返回 `NATIVE_RESPONSE_LIMIT`。对外保持错误码，未知方法不能 panic。 |
 | 状态与发现 | `permissionStatus`、`getCapabilities`、`applicationIcons`、`listApps`、`findApps`、`getApp`、`launchApp`。Host 合成能力信息，driver 只回原生字段。区分内部调用与 [对外方法表](src/index.ts)。 |
 | 窗口与元素 | `listWindows`、`getState`、`listActions`、`getActionSchema`、`performAction`、`invoke`、`setValue`。无树时不伪造元素，过期快照拒绝操作。 |
@@ -40,7 +40,8 @@ Cargo 入口为根目录 `Cargo.toml`、`Cargo.lock`，库与二进制入口位�
 | `wire` / `runtime` | serde 请求与响应、错误映射、时限、取消、退出和路由 | 不直接访问设备，不保存当前桌面 |
 | `world` / `handles` | `WorldId`、连接代次、`Pending / Atspi / Visual` 枚举、应用句柄、窗口、快照和帧的失效 | 不依赖可变 `active` 或裸 PID 推断目标 |
 | `apps` / `atspi` | 桌面条目、图标、身份、D-Bus、树遍历和元素操作 | 不启动未获批准的应用，不跨 peer 遍历 |
-| `compositor` / `capture` | Umbriel 和 Sway 适配、窗口几何、来源验证、PNG 校验与大小限制 | 不决定输入权限，不把 Portal 选窗当作身份证明 |
+| `capture` / `x11` / `portal` | PNG 校验与大小限制、Portal 窗口截图、完整 X11 会话的 EWMH 几何与激活请求；Sway 私有屏保留窗口来源和 grim 捕获 | 不依赖特定显示合成器的专有接口，不决定输入权限，不把 Portal 选窗当作身份证明 |
+| `desktop` | 内部焦点后端边界、X11 EWMH 窗口与激活后端、Wayland 的 wlroots foreign-toplevel 客户端；如实报告未知 PID 与几何 | 不把 AT-SPI ACTIVE 当作焦点权威，不调用合成器 CLI，不虚构 PID/坐标，不在当前阶段冻结外部适配器 ABI |
 | `policy` / `input` | 先验证权限、目标、快照或帧，再生成仅可执行一次的输入操作；设备负责实际派发 | 不自行选择其他桌面，不重放失败或结果不明的输入 |
 | `session` / `ui` | 私有进程组、总线、Wayland 连接、预览与指示器的启动和退出；虚拟屏结束后关闭并回收预览子进程 | 不改进程全局环境，不让可选 UI 失败取消已完成的操作，不遗留不可见会话 |
 
@@ -72,7 +73,7 @@ Cargo 入口为根目录 `Cargo.toml`、`Cargo.lock`，库与二进制入口位�
 ### R2：双桌面、身份与应用发现
 
 - [ ] R2a：实现 World、句柄注册表、连接代次与失效。用两条有相同 peer 名的假总线完成回归 A、B。对照基线为 `main@7651eb7` 的 `world.py`、`desktop.py` 与 `tests/test_helper.py`。
-- [ ] R2b：实现 AT-SPI 发现、纯视觉窗口分组、空树降级、桌面条目解析、Nix wrapper 匹配、图标与本地化。实现 `Pending` 和可注入的假启动器；覆盖拒绝授权、启动超时、无关应用先出现。对照基线为 `main@7651eb7` 的 `test_visualapp.py` 与 `test_visual.py`。
+- [ ] R2b：实现 AT-SPI 发现、桌面条目解析、Nix wrapper 匹配、图标与本地化。纯视觉窗口与空树降级只在私有 Virtual Screen 内由 Sway 提供；Current Desktop 不依赖合成器窗口枚举。实现 `Pending` 和可注入的假启动器；覆盖拒绝授权、启动超时、无关应用先出现。对照基线为 `main@7651eb7` 的 `test_visualapp.py` 与 `test_visual.py`。
 
 ### R3：AT-SPI 树与操作
 
@@ -80,8 +81,8 @@ Cargo 入口为根目录 `Cargo.toml`、`Cargo.lock`，库与二进制入口位�
 
 ### R4：窗口来源、截图与输入
 
-- [ ] R4a：移植截图模块（对照 `main@7651eb7` 的 `capture/`），实现 Umbriel、Sway 几何、PNG 校验、`grim` 与 Portal/PipeWire 离线路径。保留 `verified / portal / off` 语义；验证失败不能自动弹出 picker。覆盖小数缩放、歧义、最小化、截图中窗口变化和无效 PNG。
-- [ ] R4b：移植输入模块（对照 `main@7651eb7` 的 `input/`），记录事件的假 seat/假设备验证策略，再接 uinput 和虚拟 wlroots seat。使用受控文件描述符并处理设备释放；测试部分初始化失败、修饰键释放、跨屏布局、ASCII 与虚拟屏 Unicode。实现回归 C、D、E。
+- [ ] R4a：Current Desktop 使用 XDG ScreenCast Portal 的显式选窗和 PipeWire/GStreamer 路径，移除 `verified` 语义及 Umbriel/grim 共享桌面实现；Virtual Screen 保留私有 Sway 几何和 grim。PNG 校验、拒绝无效或变化的图像，不把 Portal 选窗当成所有权证明，不自动切换到其他来源。
+- [ ] R4b：记录事件的假 seat/假设备验证策略，再接 uinput 和虚拟 wlroots seat。Current Desktop 在打开 uinput 前用内部桌面后端核验唯一前台顶层窗口，AT-SPI 只提供元素与窗口归属；后端为完整 X11 会话的 EWMH 与通告 wlroots foreign-toplevel 的 Wayland 会话。Current Desktop 没有可授权坐标指针的通用窗口帧，Virtual Screen 保留坐标指针和 Unicode。测试部分初始化失败、修饰键释放、设备释放、焦点拒绝先于开设备及虚拟屏输入，另有私有 headless Umbriel 对真实后端与驱动的离屏回归。
 
 ### R5：真实虚拟会话生命周期
 
@@ -114,6 +115,10 @@ Cargo 入口为根目录 `Cargo.toml`、`Cargo.lock`，库与二进制入口位�
 
 在仓库根目录执行。只运行当前阶段已经存在的目标；引号中的环境变量由测试者指向对应构建，不要使用个人桌面作为测试夹具。
 
+完整私有测试需要 Sway、grim、Umbriel、Zenity、D-Bus、AT-SPI 服务和 XKB 工具。用 `env -i` 只传入 `HOME`、`USER`、`LOGNAME`、工具 `PATH`、`LANG=C.UTF-8`、`TMPDIR=/tmp` 及驱动包装器提供的 AT-SPI、XKB、字体和渲染器路径，不继承用户会话的显示、总线或 GTK 设置。只跑焦点回归见[私有夹具说明](tests/fixtures/README.md#私有-headless-umbriel-回归)。
+
+构建优先使用 Git 工作树的 `.#default`，确保新增源码已纳入版本控制。若需在提交前验证未跟踪的源码，先将 `Cargo.toml`、`Cargo.lock`、`flake.nix`、`flake.lock`、`package.json`、`tsconfig.json`、`nix/`、`src/`、`tests/`、`skills/` 和 `locale/` 复制到空临时目录，再对该目录使用 `path:`。不要对含有 `target/` 的工作树直接使用 `path:.`：Nix 会在应用构建文件筛选规则前先导入整份目录。
+
 ```sh
 # Rust 默认后端：格式、静态检查、单元与私有夹具、构建和契约。
 cargo fmt --all -- --check
@@ -125,6 +130,7 @@ node tests/native-contract.mjs "$rust_out/bin/dsh-cua-atspi"
 # Node 24；需要同一份已打补丁的 rc.2 共享模块和组装后的插件目录。
 node --expose-internals tests/compat.mjs "${PATCHED_CUA:?}"
 node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"
+DSH_CUA_TEST_PLUGIN="${PLUGIN_DIR:?}" cargo test --offline --locked --test desktop_private -- --ignored --nocapture
 
 # 仅限获准的隔离桌面和可丢弃的 zenity --entry 窗口。
 node --expose-internals tests/integration.mjs "${PLUGIN_DIR:?}" "${FIXTURE_PID:?}"
@@ -138,6 +144,10 @@ node --expose-internals tests/integration.mjs "${PLUGIN_DIR:?}" "${FIXTURE_PID:?
 
 | 进度 | 已验证 | 下一步 / 阻塞 |
 | --- | --- | --- |
+| 2026-12-16：当前桌面截图交由 Portal 授权 | 移除下行的临时 `capture` 开关，保留 DSH 应用授权。每次只请求一个窗口，不缓存授权或自动重试；Linux 截图默认超时改为 30 秒。私有总线模拟取消、拒绝、未说明原因的中止和超时关闭；打包 Host 在缺少 Portal 时仍能继续操作已授权的 AT-SPI 窗口。 | 不保证连续截图免弹窗。未在真实桌面测试 Portal 选窗或 PipeWire 取帧。 |
+| 2026-12-16：对齐官方插件配置 | 取代下行的临时环境变量白名单。`CuaConfigFields` 扩展截图、指示器、预览和虚拟屏设置，按连接写入 `hello.config`。`cargo test --offline --locked --all-targets -- --include-ignored` 在隔离环境下通过 72 项，含 rc.2 Host 在旧环境变量指定 Portal 时仍按 `capture: 'off'` 拒绝截图。格式、Clippy、Node 离线和模拟权限契约、两架构 flake 求值与 x86_64 插件安装检查通过。 | 插件与驱动须同时更新；迁移见 [运行设置](CONTEXT.md#runtime-settings)。未改运行中的插件、用户配置或真实桌面。 |
+| 2026-12-16：打包 rc.2 Host 离屏集成 | 运行中的 rc.2 仍加载旧版 Linux 插件。用同一份共享模块组装工作树插件，私有双窗口验证真实 Host 的发现、授权拒绝与允许、激活与重复激活、AT-SPI 编辑回读、过期快照拒绝和关闭。测试先复现 `DSH_CUA_CAPTURE=off` 被子进程过滤后仍尝试 Portal，再验证插件显式转发七项设置后直接拒绝截图。Nix 安装检查只依赖离线契约及其 JSON，修改私有夹具说明不再改变驱动推导。 | 未修改运行中的插件或用户配置。测试禁用真实系统输入和 Portal，只覆盖拒绝路径，不证明实际截图或内核输入可用。 |
+| 2026-12-16：桌面焦点后端与离屏回归（工作树未提交） | 移除 Umbriel 运行与打包依赖，接入 X11 EWMH 和 wlroots foreign-toplevel。私有 headless Umbriel、两个 Zenity 窗口及独立总线验证了应用枚举、前台切换、重复激活与失焦拒绝。假设备覆盖首次初始化期间失焦；无可信帧时独立鼠标按键也会被拒绝。格式检查、严格 Clippy、清空会话环境后的 `cargo test --offline --locked --all-targets -- --include-ignored` 全部 72 项通过（库 65、主程序 3、离屏桌面 1、私有 UI 3）。从 584 KiB 精简副本执行两个架构的 flake 求值，x86_64 离线构建默认驱动 `/nix/store/rpr4wzfi2rarpqpdcm7ychir568n6y5q-dsh-cua-linux-driver-0.3.0` 和 rc.2 插件 `/nix/store/8xcyprzdi1r54h8wa1mngbs0ac8hddd1-dsh-cua-linux-0.3.0`，安装检查、插件加载和 `--pending` 契约通过。 | 离屏回归仅探测 uinput 访问权限，不创建内核输入设备。未覆盖真实 X11、GNOME/KDE Wayland、Portal、系统输入派发、多输出及原生缩放；当前桌面不能用 Portal 截图授权坐标输入，原生 Wayland 无窗口跟随边框。仅验证构建产物，未安装到用户配置。 |
 | R7b 工作树切换、删除旧实现与源码重构（未提交） | Cargo 总包已改名为 `dsh-cua-linux-driver`，crate 导入同步为 `dsh_cua_linux_driver`，Nix `pname` 同为新名；Rust 源从 `src/rust` 迁至 `src/cua-driver`，Cargo 入口、Nix 构建 fileset 与文档同步。删除 `src/python` 全部旧实现、`helper.nix`、`pyproject.toml`、六个已替代的 Python unittest 及缓存；默认 flake 和 `default.nix` 现调用 `cua-driver.nix`，插件安装只复制 `src/index.js`。复测 `cargo fmt --all -- --check`、`cargo clippy --offline --locked -q --all-targets -- -D warnings`、`cargo build --offline --locked -q` 通过；`cargo test --offline --locked -q --all-targets -- --include-ignored` 62 项通过（库 56、二进制 3、私有 UI 集成 3），契约通过。`nix build --offline --no-link --print-out-paths 'path:.#default'` 成功，输出 `/nix/store/5lx44zsgdr7qy2yf4mxmzawjlankph0a-dsh-cua-linux-driver-0.3.0`；Nix release 库 50 通过/6 ignored、二进制 3 通过、installCheck 通过。构建源仅含 `Cargo.toml`、`Cargo.lock`、`src/cua-driver`，无 Python 文件；产物仍为两个包装脚本与两个 stripped ELF。`default.nix` 插件推导可求值（`dsh-cua-linux-0.3.0`），未用真实共享模块构建完整插件。 | 改动尚未提交或推送；真实或隔离桌面的焦点、多输出、Portal、uinput、无 layer-shell、实际桌面拖动、视觉渲染、性能与完整有状态验收未执行。不得把工作树切换或离线构建通过当作完整 R7 验收。 |
 | TypeScript Host 接缝（未提交） | `src/index.js` 迁为 `src/index.ts`，编译为 ESM 的 `dist/index.js`；Rust 驱动和 `cargo test` 边界不变，Node 验收测试保留 `.mjs`。TypeScript 6.0.3 由 `nix/typescript.nix` 固定到官方 npm 包哈希并暴露为 flake 包，`nix run --offline path:.#typescript -- --noEmit -p tsconfig.json` 通过；`nix/default.nix` 在构建阶段用该编译器生成产物且仅安装 `dist/index.js`。用 npm 发布的 rc.2 共享包及其依赖作为 provider，Nix 插件构建和 installCheck 通过，输出 `/nix/store/ac3bayyi6bk3ilcgwzrjaiyzvnnb9g00-dsh-cua-linux-0.3.0`，随后离线构建复用成功。补丁后 Host 的 `node --expose-internals tests/compat.mjs` 通过，Nix driver 的 `node tests/native-contract.mjs ... --pending` 通过，`cargo fmt --all -- --check` 通过。 | 改动尚未提交或推送；真实桌面、Portal、uinput、拖动与视觉渲染验收仍未执行。`node-shims.d.ts` 只声明接缝用到的 Node 与可选 skills 接口，`skipLibCheck` 不深检上游声明文件内部；上游 DSH 包版本或导出变化时仍需同步类型与 peerDependencies。 |
 | Nix 模块目录收敛（未提交） | `cua-driver.nix`、`default.nix`、`typescript.nix` 迁入 `nix/`，根目录只保留 `flake.nix` 入口和 `flake.lock` 锁文件。模块内相对路径改为指向仓库根部的 Cargo 清单、Rust 源、TypeScript 接缝、locale、skills 和测试；flake 的 `packages.default`、`packages.driver-rust`、`packages.typescript`、`devShells.default` 与 `lib.mkBackend` 入口保持原有输出名。`nix flake show --offline path:.`、`nix build --offline path:.#default`（仍为 `/nix/store/5lx44zsgdr7qy2yf4mxmzawjlankph0a-dsh-cua-linux-driver-0.3.0`）、`nix run --offline path:.#typescript -- --version`（6.0.3）通过；用 rc.2 provider 执行 `nix build --offline --rebuild` 强制重跑插件编译和 installCheck，通过并得到 `/nix/store/ac3bayyi6bk3ilcgwzrjaiyzvnnb9g00-dsh-cua-linux-0.3.0`。 | 改动尚未提交或推送；真实桌面、Portal、uinput、拖动和视觉渲染验收仍未执行。`flake.lock` 未改内容，仍锁住原有 nixpkgs 输入。 |

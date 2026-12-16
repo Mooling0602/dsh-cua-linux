@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { CuaConfig, installCua, type CuaBackend } from '@deepseek-ai/dsh-cua'
+import Schema from '@deepseek-ai/schemastery'
+import { installCua, type CuaConfig, type CuaBackend } from '@deepseek-ai/dsh-cua'
+import { CuaConfigFields } from '@deepseek-ai/dsh-cua/config'
 import { COMMON_GUIDANCE, PLATFORM_INPUT_NOTES } from '@deepseek-ai/dsh-cua/guidance'
 
 type CuaContext = Parameters<typeof installCua>[0]
@@ -20,7 +22,28 @@ interface SkillsRegistry {
 
 export const name = 'cua-linux'
 export const inject = ['computerUse', 'tools', 'systemPrompt', 'subprocess', 'agents']
-export const Config = CuaConfig
+const virtualScreen = Schema.object({
+  width: Schema.number().step(1).min(1).max(16384).default(1280),
+  height: Schema.number().step(1).min(1).max(16384).default(720),
+  background: Schema.string().pattern(/^#[0-9a-fA-F]{6}$/),
+  theme: Schema.boolean().default(true),
+  gtkTheme: Schema.string().min(1).max(256).pattern(/^[^\x00-\x1f\x7f]+$/),
+})
+
+export interface Config extends CuaConfig {
+  indicator: boolean
+  preview: boolean
+  virtualScreen: ReturnType<typeof virtualScreen>
+}
+
+export const Config = Schema.object({
+  ...CuaConfigFields,
+  // The deadline includes the user's time to select a window in the portal.
+  screenshotTimeoutMs: CuaConfigFields.screenshotTimeoutMs.default(30_000),
+  indicator: Schema.boolean().default(true),
+  preview: Schema.boolean().default(true),
+  virtualScreen: virtualScreen.default({}),
+}) satisfies Schema<Record<string, unknown>, Config>
 
 const baseMethods = ['getCapabilities', 'listApps', 'findApps', 'getApp', 'activate', 'listWindows',
   'getState', 'listActions', 'getActionSchema', 'performAction', 'invoke', 'click', 'setValue', 'screenshot']
@@ -28,35 +51,42 @@ const inputMethods = ['mouseMove', 'toggleMouse', 'typeText', 'pressKey', 'sendK
 const skillName = 'dsh-computer-use-linux'
 const notes = (methods: readonly string[]): string => `Linux: only ${methods.join(', ')} are available. Load ${skillName} before driving applications.
 Check the screen label (Current Desktop / 当前桌面 or Virtual Screen / 虚拟屏) and isRunning in findApps, then select by id. Selecting a stopped app launches it on the Virtual Screen, which shares the user's files but not its input devices.
-Prefer AT-SPI elements from getAccessibilityTree. Without a tree, use getScreenshot and coordinate clicks. Take a fresh screenshot of the same window before each point operation. Recheck after changes; trees are full, not diffs.
-On the Current Desktop, app.activate() focuses a window in an Umbriel session. System pointer and keyboard injection requires the user's system input setting, useSystemInput: true on every call, and the target window already in the foreground; call app.activate() first when needed. Use typeText(text, { useSystemInput: true }) for printable ASCII. On the Virtual Screen omit the flag; typeText accepts Unicode and input follows that screen's focused window. Clipboard paste is not implemented.`
+Prefer AT-SPI elements from getAccessibilityTree. On the Virtual Screen only, use getScreenshot and coordinate clicks when there is no tree. Take a fresh screenshot of the same window before each point operation. Recheck after changes; trees are full, not diffs.
+On the Current Desktop, app.activate() uses EWMH in a complete X11 session or the wlroots foreign-toplevel protocol on a Wayland compositor that advertises it. Without a supported backend, activation and system input are unavailable; use AT-SPI actions instead. System keyboard and text input require the user's system input setting, useSystemInput: true on every call, an accessible target, and that desktop backend to confirm the target is the single active window. Use typeText(text, { useSystemInput: true }) for printable ASCII. Current Desktop screenshots use the desktop portal window picker and cannot authorize pointer input. Do not reopen the picker after cancellation or denial without the user's permission. On the Virtual Screen omit the flag; typeText accepts Unicode and input follows that screen's focused window. Clipboard paste is not implemented.`
 
-// One private stream per Agent or permission query. NativeClient owns request
-// framing, deadlines, cancellation, cleanup and application handle lifetimes.
-const createChannel: CuaBackend['createChannel'] = ({ subprocess }, config) => {
-  const child = subprocess.spawn({
-    argv: [config.helperPath, String(config.axTimeoutMs), String(config.maxResponseBytes),
-      String(Math.min(config.screenshotTimeoutMs, config.timeoutMs))],
-    cwd: config.cwd, graceMs: config.graceMs,
-    stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 65536 } },
-  })
-  const done = child.done.then(() => {})
-  return {
-    // The explicit stdio modes above require both pipes from a conforming
-    // SubprocessRuntime. NativeClient writes requests and reads frames here.
-    stdin: child.stdin!,
-    stdout: child.stdout!,
-    done,
-    close() { child.terminate() },
-    async waitForClose() {
-      await done
-      if (!await child.waitForExit()) throw new Error('Linux CUA driver did not exit')
-    },
+// Each Agent or permission query owns a private driver. Queue one configuration
+// frame before handing the streams to NativeClient; no shared service or reply.
+function createChannelFactory({ indicator, preview, virtualScreen }: Config): CuaBackend['createChannel'] {
+  const { width, height, background, theme, gtkTheme } = virtualScreen
+  if (width * height > 40_000_000) throw new Error('virtualScreen cannot exceed 40 million pixels')
+  return ({ subprocess }, config) => {
+    const hello = JSON.stringify({ type: 'hello', protocol: 1, config: {
+      axTimeoutMs: config.axTimeoutMs, maxResponseBytes: config.maxResponseBytes,
+      screenshotTimeoutMs: Math.min(config.screenshotTimeoutMs, config.timeoutMs),
+      indicator, preview, virtualScreen: { width, height, background, theme, gtkTheme },
+    } })
+    const child = subprocess.spawn({
+      argv: [config.helperPath], cwd: config.cwd, graceMs: config.graceMs,
+      stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 65536 } },
+    })
+    child.stdin!.write(hello + '\n')
+    const done = child.done.then(() => {})
+    return {
+      stdin: child.stdin!,
+      stdout: child.stdout!,
+      done,
+      close() { child.terminate() },
+      async waitForClose() {
+        await done
+        if (!await child.waitForExit()) throw new Error('Linux CUA driver did not exit')
+      },
+    }
   }
 }
 
-export function apply(ctx: CuaContext, config: CuaConfig): void {
+export function apply(ctx: CuaContext, config: Config): void {
   if (process.platform !== 'linux') throw new Error('cua-linux requires a Linux Host')
+  const createChannel = createChannelFactory(config)
   // The virtual screen's seat is always usable; only the real desktop needs the
   // explicit system-input switch, which the Host passes per request and the
   // driver enforces per world.

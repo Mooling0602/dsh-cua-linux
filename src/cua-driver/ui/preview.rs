@@ -11,7 +11,7 @@ use fontdue::Font;
 use image::{imageops::FilterType, ImageFormat, RgbaImage};
 use serde_json::Value;
 use std::{
-    env, fs,
+    fs,
     io::{self, Read},
     os::unix::{
         fs::PermissionsExt,
@@ -65,59 +65,6 @@ pub fn content_for(width: i64, height: i64, pixel_scale: i64) -> (i32, i32) {
 
 pub fn screen_title(width: i64, height: i64) -> String {
     format!("{} {width}×{height}", world_label(true, false))
-}
-
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        Some(Value::Null) | None => false,
-        Some(Value::Bool(value)) => *value,
-        Some(Value::Number(value)) => value.as_f64().is_some_and(|number| number != 0.0),
-        Some(Value::String(value)) => !value.is_empty(),
-        Some(Value::Array(value)) => !value.is_empty(),
-        Some(Value::Object(value)) => !value.is_empty(),
-    }
-}
-
-fn output_info() -> Option<(i32, i32, f64)> {
-    let command = env::var("DSH_CUA_UMBRIEL")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "umbriel".into());
-    let mut process = Command::new(command);
-    process.args(["outputs", "--json"]);
-    let output = capture::output(
-        &mut process,
-        4 * 1024 * 1024,
-        Duration::from_secs(2),
-        &|| Ok(()),
-    )
-    .ok()?;
-    let rows = serde_json::from_slice::<Value>(&output).ok()?;
-    let rows = rows.as_array()?;
-    for row in rows {
-        if !(truthy(row.get("focused")) || truthy(row.get("enabled"))) {
-            continue;
-        }
-        let Some(size) = row.get("logical_size").and_then(Value::as_object) else {
-            continue;
-        };
-        let width = size.get("width");
-        let height = size.get("height");
-        if !(truthy(width) && truthy(height)) {
-            continue;
-        }
-        let width = width?.as_f64()? as i32;
-        let height = height?.as_f64()? as i32;
-        let scale = row
-            .get("scale")
-            .filter(|value| truthy(Some(value)))
-            .and_then(Value::as_f64)
-            .unwrap_or(1.0);
-        if width > 0 && height > 0 && scale.is_finite() {
-            return Some((width, height, scale));
-        }
-    }
-    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,21 +293,12 @@ impl Preview {
         if width <= 0 || height <= 0 {
             return Err("preview dimensions must be positive".into());
         }
-        let info = output_info();
-        let buffer_scale = info
-            .map(|(_, _, scale)| (scale.round_ties_even() as i32).max(1))
-            .unwrap_or(1);
-        let screen = info.map(|(width, height, _)| (width, height));
+        let buffer_scale = 1;
         let ratio = height as f64 / width as f64;
         let content = content_for(width, height, i64::from(buffer_scale));
         let panel = panel_size(content.0, ratio, STRIP);
         let title = screen_title(width, height);
-        let position = match screen {
-            Some((screen_w, screen_h)) => {
-                (screen_w - panel.0 - MARGIN, screen_h - panel.1 - MARGIN)
-            }
-            None => (MARGIN, MARGIN),
-        };
+        let position = (MARGIN, MARGIN);
         let font = load_font();
         let socket = host_socket().ok_or("no Wayland display for preview")?;
         let mut overlay = Overlay::connect(&socket)?;
@@ -392,7 +330,7 @@ impl Preview {
             width,
             height,
             buffer_scale,
-            screen,
+            screen: None,
             ratio,
             content,
             panel,
@@ -734,6 +672,7 @@ impl Drop for Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     #[test]
     fn panel_keeps_content_aspect() {

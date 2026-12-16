@@ -154,19 +154,6 @@ pub trait Source {
     fn windows(&self, check: Check<'_>) -> Result<Vec<Placement>, Failure>;
     fn capture(&self, row: &Placement, limit: usize, check: Check<'_>) -> Result<Vec<u8>, Failure>;
 }
-pub struct Desktop;
-impl Source for Desktop {
-    fn world(&self) -> WorldId {
-        WorldId::CurrentDesktop
-    }
-    fn windows(&self, check: Check<'_>) -> Result<Vec<Placement>, Failure> {
-        capture::windows(check)
-    }
-    fn capture(&self, row: &Placement, limit: usize, check: Check<'_>) -> Result<Vec<u8>, Failure> {
-        capture::grim(row, limit, check)
-    }
-}
-
 pub fn route<S>(
     worlds: &mut crate::world::Worlds<Bus, S, Frame>,
     session: Option<&crate::session::Session>,
@@ -183,7 +170,12 @@ pub fn route<S>(
         return None;
     }
     let source: &dyn Source = match world {
-        WorldId::CurrentDesktop => &Desktop,
+        WorldId::CurrentDesktop => {
+            return Some(Err((
+                "UNSUPPORTED_OPERATION",
+                "Window-only access requires a compositor-dependent surface provider",
+            )));
+        }
         WorldId::VirtualScreen => match session {
             Some(s) => s,
             None => return Some(Err(REVOKED)),

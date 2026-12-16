@@ -6,7 +6,6 @@
 , gst_all_1
 , pipewire
 , grim
-, umbriel
 , libxkbcommon
 , xkeyboard-config
 , dbus
@@ -18,10 +17,14 @@
 }:
 let
   plugins = with gst_all_1; [ gstreamer gst-plugins-base gst-plugins-good pipewire ];
+  # Private desktop fixtures and their docs should not invalidate the driver.
+  contract = lib.fileset.toSource {
+    root = ../tests;
+    fileset = lib.fileset.unions [ ../tests/native-contract.mjs ../tests/fixtures/offline.json ];
+  };
   binPath = lib.makeBinPath [
     (lib.getBin gst_all_1.gstreamer)
     grim
-    umbriel
     (lib.getBin libxkbcommon)
     dbus
     sway
@@ -69,7 +72,7 @@ rustPlatform.buildRustPackage rec {
   doInstallCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
   installCheckPhase = ''
     runHook preInstallCheck
-    ${lib.getExe nodejs_24} ${../tests}/native-contract.mjs "$out/bin/dsh-cua-atspi" --pending
+    ${lib.getExe nodejs_24} ${contract}/native-contract.mjs "$out/bin/dsh-cua-atspi" --pending
     runHook postInstallCheck
   '';
 

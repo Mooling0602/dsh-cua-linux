@@ -1,32 +1,62 @@
 //! Linux CUA driver with per-connection application and display state.
+use dsh_cua_linux_driver::session::VirtualScreen;
+use serde::Deserialize;
 use serde_json::{json, Value};
 mod runtime;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::sync::{atomic::AtomicBool, Arc};
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hello {
+    #[serde(rename = "type")]
+    kind: String,
+    protocol: u8,
+    config: Config,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Config {
-    limit: usize,
-    ax_ms: u64,
-    capture_ms: u64,
+    max_response_bytes: usize,
+    ax_timeout_ms: u64,
+    screenshot_timeout_ms: u64,
+    indicator: bool,
+    preview: bool,
+    virtual_screen: VirtualScreen,
 }
 
 impl Config {
-    fn parse(args: &[String]) -> io::Result<Self> {
-        let usage = || invalid("expected axTimeoutMs maxResponseBytes [screenshotTimeoutMs]");
-        if !(2..=3).contains(&args.len()) {
-            return Err(usage());
+    // Consume exactly the first line, retaining any pipelined request in the same reader.
+    fn read(input: &mut impl BufRead) -> io::Result<Self> {
+        let mut line = Vec::new();
+        input.take(8192).read_until(b'\n', &mut line)?;
+        if !line.ends_with(b"\n") {
+            return Err(invalid("missing, incomplete or oversized driver hello"));
         }
-        let number = |s: &String| s.parse::<u64>().ok().filter(|&v| v > 0).ok_or_else(usage);
-        Ok(Self {
-            ax_ms: number(&args[0])?,
-            limit: usize::try_from(number(&args[1])?).map_err(|_| usage())?,
-            capture_ms: args.get(2).map(number).transpose()?.unwrap_or(30_000),
-        })
+        let Hello {
+            kind,
+            protocol,
+            config,
+        } = serde_json::from_slice(&line)?;
+        if kind != "hello" || protocol != 1 {
+            return Err(invalid("expected driver hello protocol 1"));
+        }
+        if config.max_response_bytes == 0
+            || config.ax_timeout_ms == 0
+            || config.screenshot_timeout_ms == 0
+        {
+            return Err(invalid("driver limits must be positive"));
+        }
+        config
+            .virtual_screen
+            .validate()
+            .map_err(|(_, message)| invalid(message))?;
+        Ok(config)
     }
 }
 
@@ -86,14 +116,25 @@ fn main() -> io::Result<()> {
     // Current Desktop kernel devices are opened lazily, after a request has
     // passed authorization, identity and geometry checks.
     let mut current_input: Option<dsh_cua_linux_driver::uinput::Device> = None;
-    let mut ui = dsh_cua_linux_driver::ui::events::Ui::new();
-    let config = Config::parse(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    if std::env::args_os().len() != 1 {
+        return Err(invalid(
+            "expected configuration on stdin, not positional arguments",
+        ));
+    }
+    let mut input = BufReader::new(io::stdin());
+    let config = Config::read(&mut input)?;
+    let limit = config.max_response_bytes;
+    let mut ui = dsh_cua_linux_driver::ui::events::Ui::new(config.indicator, config.preview);
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())?;
     runtime::run(
-        BufReader::new(io::stdin()),
+        input,
         io::stdout().lock(),
-        config,
+        runtime::Limits {
+            limit,
+            ax_ms: config.ax_timeout_ms,
+            capture_ms: config.screenshot_timeout_ms,
+        },
         stop,
         |request| {
             let Some(request) = request else {
@@ -118,11 +159,13 @@ fn main() -> io::Result<()> {
                     &request.frame["params"],
                     &|| request.check(),
                 ),
-                (Some("launchApp"), Some(_)) => {
-                    launch::launch(&mut worlds, &mut screen, &request.frame["params"], &|| {
-                        request.check()
-                    })
-                }
+                (Some("launchApp"), Some(_)) => launch::launch(
+                    &mut worlds,
+                    &mut screen,
+                    &config.virtual_screen,
+                    &request.frame["params"],
+                    &|| request.check(),
+                ),
                 (Some("activate"), Some(_)) => dsh_cua_linux_driver::focus::activate(
                     &mut worlds,
                     &request.frame["params"],
@@ -139,16 +182,10 @@ fn main() -> io::Result<()> {
                         permissions["accessibility"] = json!(true);
                         permissions["systemInput"] = json!(
                             dsh_cua_linux_driver::uinput::available()
-                                && dsh_cua_linux_driver::capture::umbriel().is_some()
+                                && dsh_cua_linux_driver::desktop::available(&|| request.check())
                         );
                         permissions["screenRecording"] =
-                            json!(if dsh_cua_linux_driver::portal::selected() {
-                                dsh_cua_linux_driver::portal::available()
-                            } else {
-                                std::env::var("DSH_CUA_CAPTURE").map_or(true, |m| m == "verified")
-                                    && dsh_cua_linux_driver::capture::umbriel().is_some()
-                                    && apps::executable("grim").is_some()
-                            });
+                            json!(dsh_cua_linux_driver::portal::available());
                     }
                     Ok(result)
                 }
@@ -163,7 +200,7 @@ fn main() -> io::Result<()> {
                     screen.as_ref(),
                     method,
                     &request.frame["params"],
-                    config.limit,
+                    limit,
                     &|| request.check(),
                 )
                 .unwrap_or_else(|| {
@@ -211,7 +248,7 @@ fn main() -> io::Result<()> {
                         screen.as_ref(),
                         "screenshot",
                         &request.frame["params"],
-                        config.limit,
+                        limit,
                         &|| request.check(),
                     )
                     .unwrap_or_else(|| {
@@ -219,12 +256,12 @@ fn main() -> io::Result<()> {
                             &mut worlds,
                             screen.as_ref(),
                             &request.frame["params"],
-                            config.limit,
+                            limit,
                             &|| request.check(),
                         )
                     })?;
                     let response = json!({"id":request.frame["id"],"result":result});
-                    if serde_json::to_vec(&response).map_or(true, |b| b.len() >= config.limit)
+                    if serde_json::to_vec(&response).map_or(true, |b| b.len() >= limit)
                         || request.check().is_err()
                     {
                         if let Some(handle) = request.frame["params"]["appHandle"].as_str() {
@@ -297,9 +334,30 @@ mod tests {
     }
 
     #[test]
-    fn invalid_limits_rejected() {
-        for bad in ["0", "-1", "NaN"] {
-            assert!(Config::parse(&["500".into(), bad.into()]).is_err());
+    fn hello_is_bounded_and_keeps_the_first_request() {
+        let hello = json!({"type":"hello","protocol":1,"config":{
+            "axTimeoutMs":500,"maxResponseBytes":4096,"screenshotTimeoutMs":1000,
+            "indicator":false,"preview":true,
+            "virtualScreen":{"width":800,"height":600,"theme":true,"gtkTheme":"Adwaita:dark"}
+        }});
+        let bytes = format!("{hello}\nrequest\n");
+        let mut input = bytes.as_bytes();
+        let config = Config::read(&mut input).unwrap();
+        assert!(!config.indicator && config.preview);
+        assert_eq!(input, b"request\n");
+        assert!(Config::read(&mut hello.to_string().as_bytes()).is_err());
+        assert!(Config::read(&mut format!("{}{hello}\n", " ".repeat(8192)).as_bytes()).is_err());
+        for (key, bad) in [
+            ("maxResponseBytes", json!(0)),
+            ("axTimeoutMs", json!(-1)),
+            ("screenshotTimeoutMs", json!(0)),
+            ("capture", json!("off")),
+            ("indicator", json!("false")),
+            ("unknown", json!(true)),
+        ] {
+            let mut frame = hello.clone();
+            frame["config"][key] = bad;
+            assert!(Config::read(&mut format!("{frame}\n").as_bytes()).is_err());
         }
     }
 }

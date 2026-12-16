@@ -18,6 +18,7 @@ stdenvNoCC.mkDerivation {
     cp ${../tsconfig.json} tsconfig.json
     cp ${../package.json} package.json
     ln -s ${provider} node_modules/@deepseek-ai/dsh-cua
+    ln -s ${provider}/node_modules/@deepseek-ai/schemastery node_modules/@deepseek-ai/schemastery
     tsc --project tsconfig.json
     runHook postBuild
   '';
@@ -29,6 +30,7 @@ stdenvNoCC.mkDerivation {
     cp -r ${../locale} "$out/locale"
     cp -r ${../skills} "$out/skills"
     ln -s ${provider} "$out/node_modules/@deepseek-ai/dsh-cua"
+    ln -s ${provider}/node_modules/@deepseek-ai/schemastery "$out/node_modules/@deepseek-ai/schemastery"
     ln -s ${driver}/bin/dsh-cua-atspi "$out/bin/dsh-cua-atspi"
     runHook postInstall
   '';

@@ -15,12 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn disabled(name: &str) -> bool {
-    env::var(name)
-        .ok()
-        .is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "off"))
-}
-
 fn daemon_binary() -> io::Result<PathBuf> {
     if let Some(path) = env::var_os("DSH_CUA_UI_BIN") {
         if !path.is_empty() {
@@ -122,9 +116,9 @@ pub struct Annotations {
 }
 
 impl Annotations {
-    pub fn new() -> Self {
+    pub fn new(enabled: bool) -> Self {
         Self {
-            disabled: disabled("DSH_CUA_INDICATOR"),
+            disabled: !enabled,
             connection: None,
             process: None,
             path: None,
@@ -251,9 +245,9 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn new() -> Self {
+    pub fn new(enabled: bool) -> Self {
         Self {
-            disabled: disabled("DSH_CUA_PREVIEW"),
+            disabled: !enabled,
             process: None,
             display: None,
             path: None,
@@ -421,13 +415,12 @@ mod tests {
     #[test]
     fn disabled_indicator_never_starts_a_daemon() {
         let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let env = Env::new(&["DSH_CUA_INDICATOR", "DSH_CUA_UI_BIN"]);
-        env.set("DSH_CUA_INDICATOR", Some(OsStr::new("false")));
+        let env = Env::new(&["DSH_CUA_UI_BIN"]);
         env.set(
             "DSH_CUA_UI_BIN",
             Some(OsStr::new("/nonexistent/dsh-cua-ui")),
         );
-        let mut client = Annotations::new();
+        let mut client = Annotations::new(false);
         client.window(1, "app", (100, 100));
         assert!(!client.available());
         assert!(client.process.is_none());
@@ -438,14 +431,13 @@ mod tests {
     #[test]
     fn repeated_spawn_failures_stop_further_attempts() {
         let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let env = Env::new(&["DSH_CUA_INDICATOR", "DSH_CUA_UI_BIN", "XDG_RUNTIME_DIR"]);
-        env.set("DSH_CUA_INDICATOR", None);
+        let env = Env::new(&["DSH_CUA_UI_BIN", "XDG_RUNTIME_DIR"]);
         env.set(
             "DSH_CUA_UI_BIN",
             Some(OsStr::new("/nonexistent/dsh-cua-ui")),
         );
         env.set("XDG_RUNTIME_DIR", Some(OsStr::new("/tmp")));
-        let mut client = Annotations::new();
+        let mut client = Annotations::new(true);
         for _ in 0..3 {
             client.window(1, "app", (10, 10));
         }
@@ -460,16 +452,15 @@ mod tests {
     #[test]
     fn repeated_daemon_exits_are_counted_and_bounded() {
         let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let env = Env::new(&["DSH_CUA_INDICATOR", "DSH_CUA_UI_BIN", "XDG_RUNTIME_DIR"]);
+        let env = Env::new(&["DSH_CUA_UI_BIN", "XDG_RUNTIME_DIR"]);
         let script = env::temp_dir().join(format!("dsh-cua-ui-exit-{}.sh", std::process::id()));
         fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
         let mut permissions = fs::metadata(&script).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
         fs::set_permissions(&script, permissions).unwrap();
-        env.set("DSH_CUA_INDICATOR", None);
         env.set("DSH_CUA_UI_BIN", Some(script.as_os_str()));
         env.set("XDG_RUNTIME_DIR", Some(OsStr::new("/tmp")));
-        let mut client = Annotations::new();
+        let mut client = Annotations::new(true);
         for _ in 0..3 {
             client.window(1, "app", (10, 10));
             // The child was observed and reaped, never left as a zombie.
@@ -484,10 +475,7 @@ mod tests {
 
     #[test]
     fn indicator_events_are_json_lines() {
-        let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let env = Env::new(&["DSH_CUA_INDICATOR"]);
-        env.set("DSH_CUA_INDICATOR", None);
-        let mut client = Annotations::new();
+        let mut client = Annotations::new(true);
         let (left, mut right) = UnixStream::pair().unwrap();
         client.connection = Some(left);
         client.pointer(12.4, 30.6, "click");
@@ -507,20 +495,18 @@ mod tests {
     #[test]
     fn preview_requires_a_host_session_and_can_be_disabled() {
         let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let env = Env::new(&["DSH_CUA_PREVIEW", "WAYLAND_DISPLAY", "DSH_CUA_UI_BIN"]);
+        let env = Env::new(&["WAYLAND_DISPLAY", "DSH_CUA_UI_BIN"]);
         env.set(
             "DSH_CUA_UI_BIN",
             Some(OsStr::new("/nonexistent/dsh-cua-ui")),
         );
         env.set("WAYLAND_DISPLAY", Some(OsStr::new("wayland-0")));
-        env.set("DSH_CUA_PREVIEW", Some(OsStr::new("off")));
-        let mut panel = Preview::new();
+        let mut panel = Preview::new(false);
         panel.start("wayland-1", "/tmp", 1280, 720);
         assert!(panel.process.is_none());
         assert!(panel.path.is_none());
-        env.set("DSH_CUA_PREVIEW", None);
         env.set("WAYLAND_DISPLAY", None);
-        let mut panel = Preview::new();
+        let mut panel = Preview::new(true);
         panel.start("wayland-1", "/tmp", 1280, 720);
         assert!(panel.process.is_none());
         assert!(panel.path.is_none());
@@ -528,10 +514,7 @@ mod tests {
 
     #[test]
     fn preview_focus_message_carries_the_window_rectangle() {
-        let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let env = Env::new(&["DSH_CUA_PREVIEW"]);
-        env.set("DSH_CUA_PREVIEW", None);
-        let mut panel = Preview::new();
+        let mut panel = Preview::new(true);
         let (left, mut right) = UnixStream::pair().unwrap();
         panel.connection = Some(left);
         panel.focus(
@@ -554,8 +537,6 @@ mod tests {
     #[test]
     fn closing_preview_kills_and_reaps_a_daemon_ignoring_sigterm() {
         let _guard = crate::ui::ENV_LOCK.lock().unwrap();
-        let env = Env::new(&["DSH_CUA_PREVIEW"]);
-        env.set("DSH_CUA_PREVIEW", None);
         let uuid = format!("dsh-cua-preview-close-{}", std::process::id());
         let ready = env::temp_dir().join(format!("{uuid}.ready"));
         let _ = fs::remove_file(&ready);
@@ -583,7 +564,7 @@ mod tests {
         let _ = fs::remove_file(&ready);
         let path = env::temp_dir().join(format!("{uuid}.sock"));
         fs::write(&path, b"").unwrap();
-        let mut panel = Preview::new();
+        let mut panel = Preview::new(true);
         panel.process = Some(child);
         panel.path = Some(path.clone());
         panel.display = Some("test".into());

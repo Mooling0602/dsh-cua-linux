@@ -13,6 +13,7 @@ pub struct Entry {
     pub name: String,
     pub argv: Vec<String>,
     pub icon: Option<String>,
+    pub wm_class: Option<String>,
 }
 
 pub fn executable(cmd: &str) -> Option<PathBuf> {
@@ -89,7 +90,87 @@ fn parse(id: String, text: &str, lang: &str) -> Option<Entry> {
         name,
         argv,
         icon: fields.get("Icon").map(|s| s.to_string()),
+        wm_class: fields
+            .get("StartupWMClass")
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string()),
     })
+}
+
+pub(crate) fn identity_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn image_key(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(identity_key)
+        .unwrap_or_default()
+}
+
+/// Names a Wayland compositor may publish as a window's `app_id` for this
+/// running accessibility application. Only the process image and matching
+/// desktop entries contribute; a window title never establishes ownership.
+pub fn window_app_ids(executable: &str, pid: u32, accessibility_name: &str) -> HashSet<String> {
+    let mut images = HashSet::new();
+    for key in [
+        image_key(executable),
+        std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|name| identity_key(&name))
+            .unwrap_or_default(),
+        std::fs::read(format!("/proc/{pid}/cmdline"))
+            .ok()
+            .and_then(|bytes| {
+                bytes
+                    .split(|byte| *byte == 0)
+                    .next()
+                    .and_then(|arg| std::str::from_utf8(arg).ok())
+                    .map(image_key)
+            })
+            .unwrap_or_default(),
+    ] {
+        if !key.is_empty() {
+            images.insert(key);
+        }
+    }
+    let mut aliases = images.clone();
+    let accessibility = identity_key(accessibility_name);
+    let mut available = entries();
+    available.extend(nearby_entries(executable));
+    let mut name_counts = std::collections::HashMap::new();
+    for entry in &available {
+        *name_counts
+            .entry(identity_key(&entry.name))
+            .or_insert(0usize) += 1;
+    }
+    for entry in available {
+        let command_matches = entry
+            .argv
+            .first()
+            .map(|program| images.contains(&image_key(program)))
+            .unwrap_or(false);
+        let entry_name = identity_key(&entry.name);
+        let name_matches = !accessibility.is_empty()
+            && entry_name == accessibility
+            && name_counts[&entry_name] == 1;
+        if !command_matches && !name_matches {
+            continue;
+        }
+        aliases.insert(identity_key(&entry.id));
+        if let Some(class) = &entry.wm_class {
+            aliases.insert(identity_key(class));
+        }
+        if let Some(first) = entry.argv.first() {
+            aliases.insert(image_key(first));
+        }
+    }
+    aliases.remove("");
+    aliases
 }
 
 pub fn data_dirs() -> Vec<PathBuf> {
@@ -131,6 +212,35 @@ pub fn entries() -> Vec<Entry> {
     for root in data_dirs() {
         let mut paths = vec![];
         collect(&root.join("applications"), &mut paths, 12);
+        paths.sort();
+        for path in paths {
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !seen.insert(id.to_owned()) {
+                continue;
+            }
+            if let Some(entry) = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| parse(id.to_owned(), &text, &lang))
+            {
+                result.push(entry);
+            }
+        }
+    }
+    result
+}
+
+fn nearby_entries(executable: &str) -> Vec<Entry> {
+    let Some(parent) = Path::new(executable).parent() else {
+        return vec![];
+    };
+    let lang = locale();
+    let mut seen = HashSet::new();
+    let mut result = vec![];
+    for ancestor in parent.ancestors().take(3) {
+        let mut paths = vec![];
+        collect(&ancestor.join("share/applications"), &mut paths, 2);
         paths.sort();
         for path in paths {
             let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -194,15 +304,6 @@ pub fn discover<S, F>(
             &mut running,
             WorldId::VirtualScreen,
             worlds.virtual_screen.bus(),
-            &rows,
-            check,
-        )?;
-    }
-    if let Ok(rows) = crate::capture::windows(check) {
-        crate::visual::merge(
-            &mut running,
-            WorldId::CurrentDesktop,
-            worlds.current.bus(),
             &rows,
             check,
         )?;
@@ -308,6 +409,15 @@ mod tests {
         let app = parse("editor".into(), text, "zh_CN").unwrap();
         assert_eq!(app.argv, ["editor", "two words"]);
         assert_eq!(app.name, "编辑器");
+        assert_eq!(app.wm_class, None);
+        let entry = parse(
+            "editor".into(),
+            &text.replace("Type=", "StartupWMClass=EditorWindow\nType="),
+            "en",
+        )
+        .unwrap();
+        assert_eq!(entry.wm_class.as_deref(), Some("EditorWindow"));
+        assert_eq!(identity_key("Editor-Window"), identity_key("editorwindow"));
         for key in ["Hidden", "Terminal", "NoDisplay"] {
             assert!(parse(
                 "id".into(),

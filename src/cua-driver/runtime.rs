@@ -1,5 +1,5 @@
 //! Single request worker; the reader can interrupt it without owning device state.
-use super::{invalid, Config};
+use super::invalid;
 use serde_json::Value;
 use std::io::{self, BufRead, Write};
 use std::sync::{
@@ -10,6 +10,13 @@ use std::time::{Duration, Instant};
 
 pub type Failure = (&'static str, &'static str);
 pub type Result<T> = std::result::Result<T, Failure>;
+
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub limit: usize,
+    pub ax_ms: u64,
+    pub capture_ms: u64,
+}
 
 pub struct Request {
     pub frame: Value,
@@ -37,7 +44,7 @@ fn read(
     input: impl BufRead,
     tx: mpsc::SyncSender<Request>,
     stop: Arc<AtomicBool>,
-    config: Config,
+    config: Limits,
 ) -> io::Result<()> {
     let mut active: Option<(String, Arc<AtomicBool>)> = None;
     for line in input.lines() {
@@ -88,7 +95,7 @@ fn read(
 pub fn run(
     input: impl BufRead + Send + 'static,
     mut output: impl Write,
-    config: Config,
+    config: Limits,
     stop: Arc<AtomicBool>,
     mut dispatch: impl FnMut(Option<&Request>) -> Result<Value>,
 ) -> io::Result<()> {
@@ -131,7 +138,11 @@ mod tests {
         host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let (ready, started) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            let config = Config::parse(&["5000".into(), "4096".into()]).unwrap();
+            let config = Limits {
+                limit: 4096,
+                ax_ms: 5000,
+                capture_ms: 5000,
+            };
             run(
                 BufReader::new(worker.try_clone().unwrap()),
                 worker,
