@@ -34,6 +34,7 @@ const identity = name => ({ id: 'a'.repeat(63) + ({ 'Fixture Editor': 'a', 'Stop
 const selectorRows = () => [
   { id: 'app-run', identity: 'identity-run', name: 'Fixture Editor', displayName: 'Fixture Editor', pid: 4242, isRunning: true },
 ]
+const currentVisualRow = { id: 'app-current-visual', identity: null, name: 'Clash Verge', displayName: 'Clash Verge', isRunning: true }
 const decodeSelector = selector => {
   if (typeof selector === 'string' && selector.startsWith('@linux-cua:getApp:1:')) {
     return JSON.parse(Buffer.from(selector.slice('@linux-cua:getApp:1:'.length), 'hex').toString('utf8'))
@@ -54,7 +55,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   appendFileSync(log, JSON.stringify({ pid: process.pid, method, params }) + '\\n')
   switch (method) {
     case 'getCapabilities': return send(id, { permissions: { accessibility: true, screenRecording: true }, sessionLocked: null })
-    case 'listApps': return send(id, selectorRows())
+    case 'listApps': return send(id, [...selectorRows(), currentVisualRow])
     case 'findApps': {
       if (params.query !== null && params.query !== undefined && params.query.trim() === '') {
         return process.stdout.write(JSON.stringify({ id, error: { code: 'INVALID_QUERY', message: 'Enter a non-blank application query' } }) + '\\n')
@@ -63,6 +64,9 @@ createInterface({ input: process.stdin }).on('line', line => {
     }
     case 'getApp': {
       const request = decodeSelector(params.selector)
+      if (request.mode === 'current' && request.interaction === 'visual' && request.selector === currentVisualRow.id) {
+        return send(id, { appHandle: 'linux:visual-1', name: 'Clash Verge', running: true, authorization: { id: 'b'.repeat(64), name: 'Clash Verge', persistable: false } })
+      }
       if (request.mode !== 'virtual' || !['at-spi', 'visual'].includes(request.interaction)) return process.stdout.write(JSON.stringify({ id, error: { code: 'INVALID_ARGUMENT', message: 'getApp requires explicit mode and interaction' } }) + '\\n')
       if (request.selector === 'app-pending') { pendingOptions = { ...request, handle: 'linux:pending-1' }; return send(id, { appHandle: 'linux:pending-1', name: 'Stopped Editor', running: false, authorization: { ...identity('Stopped Editor'), persistable: false }, applicationIcon: icon }) }
       if (request.selector === 'app-denied') return send(id, { appHandle: 'linux:denied-1', name: 'Denied Editor', running: false, authorization: { ...identity('Denied Editor'), persistable: false } })
@@ -151,7 +155,7 @@ try {
   assert.deepEqual(switchBranch.properties.params.required, ['appHandle', 'interaction'])
   assert.match(rawTool.description, /setInteraction|interaction/i)
 
-  const choices = ['Allow for this session', 'Allow for this session', 'Deny', 'Allow for this session']
+  const choices = ['Allow for this session', 'Allow for this session', 'Deny', 'Allow for this session', 'Allow for this session']
   let prompts = 0
   ctx.on('user-questions/request', async ({ questions }) => {
     assert.equal(questions.length, 1)
@@ -159,7 +163,8 @@ try {
     assert.equal(id, 'cua-app-access')
     const choice = choices[prompts++]
     assert(options.some(option => option.label === choice), 'Unexpected approval option')
-    if (choice === 'Allow for this session') assert.equal(intent.subject.icon, icon)
+    // A Current Desktop visual locator has no executable path or icon.
+    if (choice === 'Allow for this session' && prompts - 1 !== 3) assert.equal(intent.subject.icon, icon)
     return { answers: [{ id, selected: [choice] }] }
   })
 
@@ -193,10 +198,13 @@ try {
   assert.equal(caps.methods.includes('launchApp'), false)
   assert.equal(caps.methods.includes('setInteraction'), true)
   const applications = await call('listApps')
-  assert.equal(applications.length, 1)
-  assert.equal(applications[0].id, 'app-run')
-  assert.equal(applications[0].isRunning, true)
-  assert.equal(applications[0].identity, 'identity-run')
+  assert.equal(applications.length, 2)
+  const listedVirtual = applications.find(row => row.id === 'app-run')
+  assert.equal(listedVirtual.isRunning, true)
+  assert.equal(listedVirtual.identity, 'identity-run')
+  const listedCurrentVisual = applications.find(row => row.id === 'app-current-visual')
+  assert.equal(listedCurrentVisual.isRunning, true)
+  assert.equal(listedCurrentVisual.identity, null)
   await call('findApps', { query: 'Editor' }).then(rows => assert.equal(rows.length, 3))
   await call('findApps', { query: '   ' }, /INVALID_QUERY/)
 
@@ -217,6 +225,11 @@ try {
   assert.equal(stopped.running, true)
   assert.equal(stopped.appHandle, 'linux:pending-1')
   await call('getApp', { selector: 'app-denied', mode: 'virtual', interaction: 'at-spi' }, /APP_ACCESS_DENIED/)
+  const currentVisual = await call('getApp', { selector: 'app-current-visual', mode: 'current', interaction: 'visual' })
+  assert.equal(prompts, 4)
+  assert.deepEqual(Object.keys(currentVisual).sort(), ['appHandle', 'name', 'running'])
+  assert.equal(currentVisual.appHandle, 'linux:visual-1')
+  assert.equal(currentVisual.running, true)
 
   const listed = await call('listWindows', { appHandle })
   assert.equal(listed[0].windowId, 'win-1')

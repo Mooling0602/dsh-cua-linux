@@ -725,7 +725,12 @@ pub fn configure_launch<S, F>(
 }
 
 pub fn selection(handle: &str, name: &str, running: bool, id: &str, path: &Path) -> Value {
-    let mut result = json!({"appHandle":handle,"name":name,"running":running,"authorization":{"id":id,"name":name,"executablePath":path,"persistable":false}});
+    let mut authorization = json!({"id":id,"name":name,"persistable":false});
+    if !path.as_os_str().is_empty() {
+        authorization["executablePath"] = json!(path);
+    }
+    let mut result =
+        json!({"appHandle":handle,"name":name,"running":running,"authorization":authorization});
     if let Some(icon) = crate::artwork::icon(path) {
         result["applicationIcon"] = Value::String(icon);
     }
@@ -758,5 +763,38 @@ mod tests {
             )
             .is_none());
         }
+    }
+
+    #[test]
+    fn selection_omits_missing_executable_path() {
+        let id = "a".repeat(64);
+        let selected = selection("linux:visual-1", "Clash Verge", true, &id, Path::new(""));
+        assert_eq!(selected["appHandle"], "linux:visual-1");
+        assert_eq!(selected["name"], "Clash Verge");
+        assert_eq!(selected["running"], true);
+        let authorization = selected["authorization"].as_object().unwrap();
+        assert_eq!(authorization.len(), 3);
+        assert_eq!(authorization["id"], id);
+        assert_eq!(authorization["name"], "Clash Verge");
+        assert_eq!(authorization["persistable"], false);
+        assert!(!authorization.contains_key("executablePath"));
+    }
+
+    #[test]
+    fn selection_preserves_nonempty_executable_path() {
+        let id = "b".repeat(64);
+        let selected = selection(
+            "linux:virtual-1",
+            "Editor",
+            true,
+            &id,
+            Path::new("/nonexistent/fixture-editor"),
+        );
+        assert_eq!(
+            selected["authorization"]["executablePath"],
+            "/nonexistent/fixture-editor"
+        );
+        assert_eq!(selected["authorization"]["id"], id);
+        assert_eq!(selected["authorization"]["persistable"], false);
     }
 }
