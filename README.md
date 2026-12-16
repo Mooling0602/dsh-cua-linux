@@ -6,7 +6,7 @@ English · [简体中文](README.zh.md)
 
 The driver is implemented in Rust: a native `dsh-cua-atspi` process and a separate `dsh-cua-ui` process for the indicator and virtual-screen preview. The former Python backend has been removed.
 
-The thin DSH Host registration seam is TypeScript, compiled to ESM JavaScript. It only registers the provider, reads configuration and starts native channels; desktop operations and input enforcement remain in Rust.
+The DSH Host plugin layer is TypeScript, compiled to ESM JavaScript. It registers the provider, reads configuration, starts native channels, and owns Linux-specific explicit environment selection (Current Desktop or Virtual Screen) and interaction switching (accessibility or visual). Desktop operations, process identity checks, observation invalidation and input enforcement remain in Rust. The plugin layer does not modify shared rc.3 package files.
 
 ## Installation
 
@@ -26,4 +26,6 @@ To keep working without interruption, choose an application that is not running.
 
 To release the Virtual Screen without ending the session, ask the agent to quit the applications it opened there. The preview and Virtual Screen close automatically once those processes have exited and no windows remain. Pausing between commands does not close an open application.
 
-See [CONTEXT.md](CONTEXT.md) for packaging and maintenance notes.
+New calls must choose both the environment and interaction explicitly: use `cua.getApp(selector, { mode: 'virtual', interaction: 'at-spi' })` in programs, and include `mode` and `interaction` in raw `getApp` too. Missing or invalid options fail before application consent or launch; there is no guessing. For an existing app, `app.setInteraction('visual')` or raw `setInteraction` changes the interaction preference in place without launching another process; re-read windows and other state afterward. Visual interaction on the Current Desktop is currently unavailable, as is launching an additional instance of an already-running application.
+
+See [CONTEXT.md](CONTEXT.md) for packaging and maintenance notes, and [DEVELOP.md](DEVELOP.md) for the development and compatibility plan.

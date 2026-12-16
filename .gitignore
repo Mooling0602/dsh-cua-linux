@@ -1,4 +1,6 @@
 /target/
+/src/cua-linux/target/
 /node_modules/
 /dist/
+/src/cua-linux/dist/
 /.verify-provider*/

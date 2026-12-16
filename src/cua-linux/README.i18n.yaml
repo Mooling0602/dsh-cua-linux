@@ -1,0 +1,79 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write src/cua-linux/README.md
+/:
+  en: 652e9814f5d50087
+  zh: e9cc024160a4c571
+/mooling0602-dsh-cua-linux:
+  en: ad8c3b6017b3f30d
+  zh: 969da2ca52c5a6f2
+/mooling0602-dsh-cua-linux/summary:
+  en: 4c83000675a4b122
+  zh: 23ea9e909dac7b2e
+/mooling0602-dsh-cua-linux/table-of-contents:
+  en: 7d28eafe89ebefe6
+  zh: 690c1a40f9fd1a16
+/mooling0602-dsh-cua-linux/setup-and-configuration:
+  en: 1d1c3e68f1e5a8cb
+  zh: 2d71f67b8d639fd6
+/mooling0602-dsh-cua-linux/interface-semantics:
+  en: 13ff5154e3ed57cf
+  zh: b6a976028b104068
+/mooling0602-dsh-cua-linux/interface-semantics/application-discovery:
+  en: 478f082bbb756277
+  zh: 40330fde22f68472
+/mooling0602-dsh-cua-linux/interface-semantics/environments-and-interactions:
+  en: 1ebce41bd92c77e4
+  zh: 7892bf2f77eae69d
+/mooling0602-dsh-cua-linux/interface-semantics/application-and-window-operations:
+  en: 2a14b5e6cfb5b442
+  zh: 757f5d8326738581
+/mooling0602-dsh-cua-linux/interface-semantics/screenshots-and-coordinates:
+  en: 32b18ed0921a96c9
+  zh: f3b87d83b57abba5
+/mooling0602-dsh-cua-linux/permission-model:
+  en: 77fb382508ea0025
+  zh: 9e5ea7264211564d
+/mooling0602-dsh-cua-linux/permission-model/application-access:
+  en: 08ca5cd1b6de5a60
+  zh: aeb19a55b8e42946
+/mooling0602-dsh-cua-linux/permission-model/system-input:
+  en: 95217a56bca041d1
+  zh: 14de311f3b60aec1
+/mooling0602-dsh-cua-linux/permission-model/system-prerequisites:
+  en: 6492c1cafe14c9ac
+  zh: 4c6824fcbe03b0fe
+/mooling0602-dsh-cua-linux/interaction-rules:
+  en: 0fce7c8bfdb40679
+  zh: afa2fe32f3d4166c
+/mooling0602-dsh-cua-linux/implementation-overview:
+  en: 29efbf538270aada
+  zh: 606bdd603e957f14
+/mooling0602-dsh-cua-linux/implementation-overview/typescript-seam:
+  en: 98e5437a3a0bb6f9
+  zh: 3f939535ce385ff2
+/mooling0602-dsh-cua-linux/implementation-overview/native-driver:
+  en: 3ffcbd36e4e1ab82
+  zh: 1f9221ca67326bd2
+/mooling0602-dsh-cua-linux/model-experience:
+  en: e7d118aa4c23df23
+  zh: a311da3843709f90
+/mooling0602-dsh-cua-linux/model-experience/what-the-model-sees:
+  en: a1353ff63770a287
+  zh: 3143c432f1ba3d1f
+/mooling0602-dsh-cua-linux/model-experience/token-effect:
+  en: a64920842d39eb46
+  zh: 4a52c54871701b38
+/mooling0602-dsh-cua-linux/model-experience/kv-cache-effect:
+  en: 1a6c28e5feae154a
+  zh: 242e33d863377d58
+/mooling0602-dsh-cua-linux/known-limitations-and-deferred-work:
+  en: 57c2a6bad9996081
+  zh: 0368bd7e13e22c50
+/mooling0602-dsh-cua-linux/known-limitations-and-deferred-work/dev-note:
+  en: 8334e64115e6c25c
+  zh: d5c7ab63f814ac57
+/mooling0602-dsh-cua-linux/related-documentation:
+  en: 584080ffc25217dc
+  zh: 4cef4d8d57b8f8db

@@ -11,7 +11,7 @@ const driver = resolve(process.argv[2])
 const defaults = {
   axTimeoutMs: 500, maxResponseBytes: 65536, screenshotTimeoutMs: 3000,
   indicator: false, preview: false,
-  virtualScreen: { width: 1280, height: 720, theme: true },
+  virtualScreen: { width: 1280, height: 720 },
 }
 const hello = config => JSON.stringify({ type: 'hello', protocol: 1, config }) + '\n'
 async function check(options, requests, env = {}) {
@@ -50,7 +50,8 @@ async function check(options, requests, env = {}) {
 }
 
 for (const input of ['', '{}\n', hello(defaults).replace('"protocol":1', '"protocol":2'),
-  hello({ ...defaults, capture: 'off' }), hello(defaults) + hello(defaults)]) {
+  hello({ ...defaults, capture: 'off' }), hello(defaults) + hello(defaults),
+  hello({ ...defaults, virtualScreen: { width: 1280, height: 720, theme: false } })]) {
   const failed = spawnSync(driver, [], { input, env: {}, timeout: 5000 })
   assert.ifError(failed.error)
   assert.equal(failed.status, 1)
@@ -58,7 +59,7 @@ for (const input of ['', '{}\n', hello(defaults).replace('"protocol":1', '"proto
 }
 await check({}, cases)
 await check({ indicator: true, preview: true,
-  virtualScreen: { width: 960, height: 540, background: '#abcDEF', theme: true, gtkTheme: 'Adwaita:dark' } }, cases)
+  virtualScreen: { width: 960, height: 540 } }, cases)
 await check({ maxResponseBytes: 128 }, [['permissionStatus', {}, 'NATIVE_RESPONSE_LIMIT']])
 // Application entries are authorized against a live accessibility registry.
 if (!process.argv.includes('--pending')) {
@@ -75,14 +76,17 @@ async function pendingContract(home) {
   const marker = resolve(home, 'unexpected-launch')
   writeFileSync(resolve(dir, 'fixture-editor.desktop'), `[Desktop Entry]\nType=Application\nName=Fixture Editor\nExec="${process.execPath}" -e "require('fs').writeFileSync('${marker}', 'ran')" %U\n`)
   let handle
+  const getApp = (selector, mode = 'virtual', interaction = 'at-spi') =>
+    ({ selector: '@linux-cua:getApp:1:' + Buffer.from(JSON.stringify({ selector, mode, interaction })).toString('hex') })
   await check({ axTimeoutMs: 2000 }, [
+    ['listApps', {}, rows => assert.deepEqual(rows, [])],
     ['findApps', { query: 'Fixture Editor', maxAppMatches: 2 }, rows => {
       assert.equal(rows.length, 1)
       assert.equal(rows[0].id, 'fixture-editor')
       assert.equal(rows[0].isRunning, false)
-      assert.equal(rows[0].displayName, 'Fixture Editor (Virtual Screen)')
+      assert.equal(rows[0].displayName, 'Fixture Editor')
     }],
-    ['getApp', { selector: 'fixture-editor' }, app => {
+    ['getApp', getApp('fixture-editor'), app => {
       assert.equal(app.running, false)
       assert.match(app.authorization.id, /^[0-9a-f]{64}$/)
       assert.equal(app.authorization.persistable, false)
@@ -90,7 +94,10 @@ async function pendingContract(home) {
       assert.ok(app.appHandle)
       handle = app.appHandle
     }],
-    ['getApp', { selector: 'fixture-editor.desktop' }, app => assert.notEqual(app.appHandle, handle)],
+    ['getApp', getApp('fixture-editor.desktop', 'virtual', 'visual'), app => assert.notEqual(app.appHandle, handle)],
+    ['getApp', { selector: 'fixture-editor' }, 'INVALID_ARGUMENT'],
+    ['getApp', getApp('fixture-editor', 'current', 'at-spi'), 'UNSUPPORTED_MODE'],
+    ['getApp', getApp('fixture-editor', 'current', 'visual'), 'UNSUPPORTED_MODE'],
   ], { HOME: home, XDG_DATA_HOME: home, XDG_DATA_DIRS: home })
   assert.ok(!existsSync(marker), 'discovery or selection launched an application')
   console.log('Offline native and pending contracts passed')

@@ -6,7 +6,7 @@
 
 驱动使用 Rust 实现：原生 `dsh-cua-atspi` 进程负责桌面操作，独立的 `dsh-cua-ui` 进程负责指示器和虚拟屏预览。旧 Python 后端已移除。
 
-DSH Host 侧的薄注册接缝使用 TypeScript 编写并编译为 ESM JavaScript。它只负责注册提供者、读取配置和启动原生通道；桌面操作与输入权限执行仍全部在 Rust 中。
+DSH Host 侧的插件层使用 TypeScript 编写并编译为 ESM JavaScript。它注册提供者、读取配置、启动原生通道，并负责 Linux 专属的显式环境选择（当前桌面或虚拟屏）与交互偏好切换（无障碍或视觉）；桌面操作、进程身份核对、观察失效与输入权限执行仍由 Rust 驱动完成。插件层不改共享 rc.3 包文件。
 
 ## 安装
 
@@ -26,4 +26,6 @@ DSH Host 侧的薄注册接缝使用 TypeScript 编写并编译为 ESM JavaScrip
 
 无需结束会话就能关闭虚拟屏。让智能体退出它在虚拟屏上打开的应用即可。应用进程退出且没有剩余窗口后，预览浮层和虚拟屏会自动关闭。两次操作之间的等待不会关闭仍在运行的应用。
 
-打包和维护说明见 [CONTEXT.md（英文）](CONTEXT.md)。
+新调用必须明确指定操作环境和交互方式：在程序工具中写 `cua.getApp(selector, { mode: 'virtual', interaction: 'at-spi' })`，原始 `getApp` 也必须带 `mode` 和 `interaction`。缺少或非法选项会在应用授权和启动之前报错，不会猜测。对已有应用可用 `app.setInteraction('visual')` 或 `setInteraction` 原地切换交互偏好；它不启动新进程，成功切换后需重新取得窗口并重新观察。当前桌面暂时没有可用的视觉交互，已运行应用的额外实例启动也仍未支持。
+
+打包和维护说明见 [CONTEXT.md（英文）](CONTEXT.md)，开发原则和兼容性计划见 [DEVELOP.md](DEVELOP.md)。

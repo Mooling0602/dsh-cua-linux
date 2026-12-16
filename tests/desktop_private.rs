@@ -374,7 +374,7 @@ impl PrivateDesktop {
             .arg("--expose-internals")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/tests/integration.mjs"
+                "/../../tests/integration.mjs"
             ))
             .arg(plugin)
             .arg(alpha_pid.to_string())
@@ -567,7 +567,7 @@ impl Driver {
         let hello = json!({"type":"hello", "protocol":1, "config":{
             "axTimeoutMs":3000,"maxResponseBytes":33554432,"screenshotTimeoutMs":30000,
             "indicator":false,"preview":false,
-            "virtualScreen":{"width":800,"height":600,"theme":false}
+            "virtualScreen":{"width":800,"height":600}
         }});
         writeln!(input, "{hello}").unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());

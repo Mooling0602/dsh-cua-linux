@@ -1,6 +1,6 @@
 [
   ["permissionStatus", {}, {"platform":"linux","helper":{"name":"AT-SPI"},"accessibility":false,"screenRecording":false,"systemInput":false}],
-  ["getCapabilities", {}, {"permissions":{"accessibility":false,"screenRecording":false,"systemInput":false},"sessionLocked":null}],
+  ["getCapabilities", {}, {"permissions":{"accessibility":false,"screenRecording":false},"sessionLocked":null}],
   ["listWindows", {"appHandle":"unowned"}, "APP_ACCESS_REQUIRED"],
   ["screenshot", {}, "APP_ACCESS_REQUIRED"],
   ["click", {"x":0,"y":0}, "APP_ACCESS_REQUIRED"],

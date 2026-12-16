@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -9,28 +9,28 @@ const dir = process.argv[2]
 const local = createRequire(join(dir, 'package.json'))
 const pkg = local('./package.json')
 const peer = '@deepseek-ai/dsh-cua'
-assert.equal(local(`${peer}/package.json`).version, pkg.peerDependencies[peer])
+assert.equal(pkg.version, '0.3.0-rc.3')
+assert.equal(local(`${peer}/package.json`).version, pkg.dependencies[peer])
 const plugin = await import(local.resolve(pkg.name))
 assert.equal(plugin.name, 'cua-linux')
-const skill = readFileSync(join(dir, 'skills/dsh-computer-use-linux.md'), 'utf8')
-assert.match(skill, /The user should operate Portal pickers/)
-assert.match(skill, /org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>'/)
-assert.match(skill, /exact window title and purpose/)
-assert.match(readFileSync(local.resolve(pkg.name), 'utf8'), /wait for the user rather than operate or bypass Portal/)
+assert.equal(existsSync(join(dir, 'skills')), false)
+assert.equal('dshLinux' in pkg, false)
 assert.deepEqual(plugin.inject, ['computerUse', 'tools', 'systemPrompt', 'subprocess', 'agents'])
 const defaults = plugin.Config({})
 assert.equal(defaults.agentPreset, 'ptc')
+assert.equal(defaults.offerSkill, true)
+assert.equal(plugin.Config({ offerSkill: false }).offerSkill, false)
 assert(!('capture' in plugin.Config.dict))
 assert.equal(defaults.screenshotTimeoutMs, 30_000)
 assert.equal(plugin.Config({ screenshotTimeoutMs: 7500 }).screenshotTimeoutMs, 7500)
 assert.equal(defaults.indicator, true)
 assert.equal(defaults.preview, true)
-assert.deepEqual(defaults.virtualScreen, { width: 1280, height: 720, theme: true })
+assert.deepEqual(defaults.virtualScreen, { width: 1280, height: 720 })
+assert.deepEqual(Object.keys(plugin.Config.dict.virtualScreen.dict).sort(), ['height', 'width'])
 assert.deepEqual(plugin.Config({ virtualScreen: { height: 480 } }).virtualScreen,
-  { width: 1280, height: 480, theme: true })
+  { width: 1280, height: 480 })
 for (const bad of [{ screenshotTimeoutMs: 0 }, { indicator: 'off' }, { preview: 0 },
-  ...[{ width: 0 }, { height: 16385 }, { width: 1.5 }, { background: '#123' },
-    { theme: 'off' }, { gtkTheme: 'name\nextra' }].map(virtualScreen => ({ virtualScreen }))]) {
+  ...[{ width: 0 }, { height: 16385 }, { width: 1.5 }].map(virtualScreen => ({ virtualScreen }))]) {
   assert.throws(() => plugin.Config(bad))
 }
 assert.throws(() => plugin.apply({}, plugin.Config({ virtualScreen: { width: 8000, height: 5001 } })), /40 million/)
@@ -39,6 +39,8 @@ for (const locale of ['zh', 'en']) {
   assert.match(meta.title, /Linux/)
   assert.match(meta.description, /Linux/)
 }
+assert(!existsSync(join(dir, 'dsh-computer-use-linux')),
+  'The Linux backend must not install a separate skill file named for itself')
 
 // No desktop, implicit session bus or permission prompt in an install check.
 const input = [
@@ -65,7 +67,7 @@ try {
 const [status, caps, invalid, screenshot, point, key] = replies
 assert.deepEqual(status.result, { platform: 'linux', helper: { name: 'AT-SPI' }, accessibility: false, screenRecording: false, systemInput: false })
 assert.equal(caps.result.permissions.accessibility, false)
-assert.equal(caps.result.permissions.systemInput, false)
+assert.equal(caps.result.permissions.systemInput, undefined)
 assert.equal(invalid.error.code, 'APP_ACCESS_REQUIRED')
 assert.equal(screenshot.error.code, 'APP_ACCESS_REQUIRED')
 assert.equal(point.error.code, 'APP_ACCESS_REQUIRED')

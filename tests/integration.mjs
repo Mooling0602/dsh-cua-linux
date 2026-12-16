@@ -1,5 +1,5 @@
-// Opt-in test: run ONLY inside an isolated desktop with a disposable Zenity
-// --entry fixture. Usage: node integration.mjs /absolute/plugin/directory PID
+// Opt-in rc.3 Host test: run ONLY inside an isolated desktop with a disposable
+// Zenity --entry fixture. Usage: node integration.mjs /absolute/plugin/directory PID
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -78,12 +78,11 @@ async function exercise(ctx) {
     screenshotTarget: { longEdge: 1024, maxBytes: 1024 * 1024 } })
   assert.equal(ctx.computerUse.providerName, 'dsh-cua')
   assert(ctx.get('cuaAccess'), 'Missing native application consent service')
-  const status = await ctx.cuaAccess.systemStatus()
-  if (mode === '--private-focus') assert.equal(status.screenRecording, false)
-  assert.equal(typeof status.screenRecording, 'boolean')
-  assert.deepEqual(status, {
-    platform: 'linux', accessibility: true, screenRecording: status.screenRecording, helper: { name: 'AT-SPI' },
-  })
+  // rc.3's systemStatus schema has no Linux member. Application decisions are
+  // independent of that closed permission union and remain usable here.
+  const decisions = await ctx.cuaAccess.applications()
+  assert.deepEqual(decisions.allowedApps, [])
+  assert.deepEqual(decisions.blockedApps, [])
 
   const choices = ['Deny', 'Allow for this session']
   let prompts = 0
@@ -123,7 +122,8 @@ async function exercise(ctx) {
   assert.equal(caps.systemInput, false)
   assert(caps.methods.includes('screenshot'))
   assert(caps.methods.includes('activate'))
-  assert.equal(caps.permissions.screenRecording, status.screenRecording)
+  assert.equal(typeof caps.permissions.screenRecording, 'boolean')
+  assert.equal(caps.permissions.systemInput, undefined)
   const apps = NativeAppsResult.parse(await call(first.agent, 'listApps'))
   assert(apps.some(app => app.pid === Number(selector)), `Fixture PID ${selector} not in listApps`)
   await call(first.agent, 'getApp', { selector }, /APP_ACCESS_DENIED/)
@@ -139,7 +139,7 @@ async function exercise(ctx) {
   const target = { appHandle, windowId: windows[0].windowId }
   if (mode === '--private-focus') {
     assert.equal(windows[0].title, 'DSH CUA Headless Alpha')
-    assert.equal(status.screenRecording, false)
+    assert.equal(caps.permissions.screenRecording, false)
     await call(agent, 'screenshot', target, /UNSUPPORTED_OPERATION/)
     for (const changed of [true, false]) {
       const result = await call(agent, 'activate', { appHandle })
@@ -151,7 +151,7 @@ async function exercise(ctx) {
   await call(agent, 'screenshot', { ...target, windowId: 'not-this-window' }, /WINDOW_NOT_FOUND/)
   const before = await call(agent, 'getState', target)
   if (process.env.CUA_TEST_PORTAL_WINDOW === '1') {
-    assert(status.screenRecording, 'Missing portal capture backend')
+    assert(caps.permissions.screenRecording, 'Missing portal capture backend')
     console.log('Window bounds:', windows[0].bounds)
     const image = await call(agent, 'screenshot', target)
     assert.equal(image.windowId, target.windowId)
