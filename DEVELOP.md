@@ -17,7 +17,7 @@
 
 ### 基线、范围与官方结构
 
-**基线。** 本节依据官方 tag `dsh-v0.3.0-rc.3`、提交 `181d6850adc0aee018af2e4d66def7f42f23e3be` 的[官方 computer-use 源码](https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use)。本仓库的源码布局、本地 skill 退役、平台指导、rc.3 默认接缝和 provider/Cargo 元数据已经迁移；后续补齐了绝对 `helperPath` 覆盖、仅列运行实例的 `listApps`、符合 rc.3 形状的能力权限字段，并在本项目的 TypeScript 插件层实现了原始工具和程序对象的显式 `mode`／`interaction` 契约、应用句柄保留的原地交互切换及观察失效；Rust 驱动同步恢复原始应用名、按进程生命周期的稳定运行实例标识、请求环境内的选择与身份相关切换。真实 rc.3 Host 和受控协议对端验证了授权、工具、程序桥接、切换传输与截图存储；真实图形桌面中的新切换路径尚未验收。共享层仍没有 Linux 权限判别成员、`typeText` 系统输入选项或 provider 扩展钩子；发行版 Nix 路径、安装布局和旧补丁由另一个打包项目随新布局另行适配，尚未完成。当前行为以 [CONTEXT](CONTEXT.md) 和源码为准。
+**基线。** 本节依据官方 tag `dsh-v0.3.0-rc.3`、提交 `181d6850adc0aee018af2e4d66def7f42f23e3be` 的[官方 computer-use 源码](https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use)。本仓库的源码布局、平台指导、rc.3 默认接缝和 provider/Cargo 元数据已经迁移，并以窄范围的 Linux 补充 skill 承载 AT-SPI 启用流程；后续补齐了绝对 `helperPath` 覆盖、仅列运行实例的 `listApps`、符合 rc.3 形状的能力权限字段，并在本项目的 TypeScript 插件层实现了原始工具和程序对象的显式 `mode`／`interaction` 契约、应用句柄保留的原地交互切换及观察失效；Rust 驱动同步恢复原始应用名、按进程生命周期的稳定运行实例标识、请求环境内的选择与身份相关切换。真实 rc.3 Host 和受控协议对端验证了授权、工具、程序桥接、切换传输与截图存储；真实图形桌面中的新切换路径尚未验收。共享层仍没有 Linux 权限判别成员、`typeText` 系统输入选项或 provider 扩展钩子；发行版 Nix 路径、安装布局和旧补丁由另一个打包项目随新布局另行适配，尚未完成。当前行为以 [CONTEXT](CONTEXT.md) 和源码为准。
 
 官方第一方实现采用同样的分层：共享 CUA 包拥有 Host 契约和通用规则，平台 provider 包拥有平台配置、能力、提示和启动接缝，原生辅助进程执行桌面操作。三者的职责不能互相替代。
 
@@ -68,20 +68,20 @@ src/
 
 rc.3 的 `CuaConfigFields` 已提供 `offerSkill`，默认 `true`。`installCua` 在 provider 运行时按该开关通过 `ctx.inject(['skills'], ...)` 注册共享的 `computer-use` skill，正文在上游 `cua/assets/computer-use.md`，注册代码是 `cua/src/skill.ts`。它要求模型在调用任何 CUA 操作前读完整个流程，内容负责尽量减少干扰、申请确认、失败处理和隐私等通用规则。这个开关、名称、正文和注册生命周期都属于上游共享包。
 
-因此本项目**退役 `skills/dsh-computer-use-linux.md`**，删除手动 `ctx.inject(['skills'])`、`skills.register`、`dsh-computer-use-linux` 名称及其打包拷贝，也不在仓库中复制一份改名的 `computer-use.md`。`Config` 继续展开 `CuaConfigFields`，让 `offerSkill` 保持官方默认值和语义；不把它默认设为 `false`，不在 `offerSkill: false` 时另装一个 Linux skill，不覆盖上游同名 skill。官方共享包缺少可读 skill 时应停止，而不是回退到本地手册。
+本项目不再维护旧的宽泛 `skills/dsh-computer-use-linux.md`，也不在仓库中复制一份改名的 `computer-use.md`；共享 `computer-use` 的名称、正文和注册生命周期仍属于上游。为修复“模型只把 AT-SPI 启用命令当作平台提示、因而不主动告知用户可以代为开启”的行为，新增窄范围的补充技能 `linux-at-spi-setup`，源码为 `src/cua-linux/skill.ts`，正文直接内联，不依赖额外资源文件。它只负责在无障碍不可用时主动说明 AT-SPI 通常更强、自己可以在用户授权后通过登录会话的 shell 检查、启用或恢复，并给出精确命令、持久化效果、隐私边界与验证步骤；不复制共享交互手册，也不覆盖上游同名 skill。`index.ts` 只在 `offerSkill` 为 true 时通过 `ctx.inject(['skills'], ...)` 注册它，provider 卸载时一并撤回；`offerSkill: false` 时上游和本项目都不注册 skill。官方共享包缺少可读 skill 时仍应停止，而不是回退到本地通用手册。
 
-Linux 专属信息迁入 `src/cua-linux/guidance.ts`，其结构对齐官方 Windows 与 macOS 的 `src/guidance.ts`：导出平台说明和按运行条件生成指导的函数，由 provider 以 `getGuidance(kind, systemInput)` 交给共享 `installCua`。实现只组合上游导出的 `COMMON_GUIDANCE`、`PLATFORM_INPUT_NOTES` 与 `guidance` 辅助能力，不复制通用规则正文；按 `raw`／`standalone` 调整两种运行方式实际需要的说明，按 `systemInput` 是否可用选择输入限制与操作说明，并只描述当前 Linux 后端确实提供的路径。共享层随后追加目录、上限、系统输入批准及只有后端选择启用后才有的 held-input 说明，provider 不再手工拼接这些内容，也不重复添加系统输入说明。
+其余 Linux 专属信息位于 `src/cua-linux/guidance.ts`，其结构对齐官方 Windows 与 macOS 的 `src/guidance.ts`：导出平台说明和按运行条件生成指导的函数，由 provider 以 `getGuidance(kind, systemInput, offerSkill)` 交给共享 `installCua`。实现只组合上游导出的 `COMMON_GUIDANCE`、`PLATFORM_INPUT_NOTES` 与 `guidance` 辅助能力，不复制通用规则正文；按 `raw`／`standalone` 调整两种运行方式实际需要的说明，按 `systemInput` 是否可用选择输入限制与操作说明，并只描述当前 Linux 后端确实提供的路径。共享层随后追加目录、上限、系统输入批准及只有后端选择启用后才有的 held-input 说明，provider 不再手工拼接这些内容，也不重复添加系统输入说明。平台提示在技能可用时只负责行为与路由：Current Desktop 需要可靠元素控制时不得因 AT-SPI 不可用就静默降级到较弱的视觉路径，必须主动告知用户可授权助手从 shell 检查并开启，再指向 `linux-at-spi-setup` 读取精确流程。只有 `offerSkill: false`、技能未注册时，guidance 才内联同一份启用步骤作为回退；这样命令的来源归属清晰，又不丢失无技能模式的能力。
 
 现有 Linux skill 的内容按归属迁移，不能整段复制成第二个通用手册：
 
 | 现有内容 | 目标归属 |
 | --- | --- |
 | Choose a screen、Current Desktop 与 Virtual Screen 的操作环境差异、窗口与坐标限制 | Linux 平台指导，并随真实能力更新；不写成其他平台承诺 |
-| Guide the user through Portal、处理批准超时／拒绝／撤销、无设置面板时协助启用 AT-SPI | Linux 平台指导；Portal 的用户操作与拒绝边界是 Linux 用户授权事实，通用安全规则仍来自共享 skill |
+| Guide the user through Portal、处理批准超时／拒绝／撤销、协助启用 AT-SPI | Portal 与授权边界属于 Linux 平台指导；主动告知和精确的检查／启用／恢复命令属于 `linux-at-spi-setup` skill，技能关闭时由 guidance 回退内联 |
 | Selecting and launching、应用和窗口标识、`activate` 的实际桌面后端条件 | 原始与对象调用的方法说明及 Linux 平台指导，参数语义须与驱动能力和 Host 契约一致 |
 | AT-SPI applications、Visual applications、Typing、Reading results | 共享技能已有复查、失败不换路和不盲目重放的通用规则；Linux 只补充 AT-SPI、虚拟座席、可用输入方式和坐标有效期的具体限制 |
 
-`guidance.ts` 不得提前描述尚未实现的能力，也不得把尽力而为路径写成精确保证。当前桌面视觉已提供定位、单输出截图、请求式激活和受系统输入门控的全局输入，因此指引必须同时说明其无归属证明、无精确前台确认、不限于所授权应用及输出布局前提；严格 AT-SPI 和虚拟屏规则另行区分。平台提示不注册为 skill，也不向模型承诺 Windows／macOS 的对象级别、输入方式或权限行为。
+`guidance.ts` 与 `skill.ts` 都不得提前描述尚未实现的能力，也不得把尽力而为路径写成精确保证。当前桌面视觉已提供定位、单输出截图、请求式激活和受系统输入门控的全局输入，因此必须同时说明其无归属证明、无精确前台确认、不限于所授权应用及输出布局前提；严格 AT-SPI 和虚拟屏规则另行区分。开启 AT-SPI 可能持久化并影响辅助客户端可观察的范围，因此只能先告知并取得用户授权再写入，不能把“用户曾要求操作应用”当成改动无障碍设置的许可，也不得向模型承诺 Windows／macOS 的对象级别、输入方式或权限行为。
 
 ### TypeScript 接缝与 Rust 驱动边界
 
@@ -112,7 +112,7 @@ rc.2 的 `compat/` 安装后改写共享包文件只属于旧分发补丁，不�
 迁移进度和验收：
 
 1. **已落地：** 建立 `src/cua-linux/` 包根，移动 Cargo 清单与锁、Rust 模块、TS 接缝、locale 和包元数据；模块路径、include、编译配置和 Rust 测试目标已更新，旧入口、旧 Cargo 根和旧 skill 已删除。打包项目的 Nix 路径仍待另一个项目更新，不能用旧 Nix 成功构建当作新布局完成。
-2. **已落地：** 删除手工 skill 注册与本地 skill，改用 rc.3 `installCua` 的 `offerSkill`；Linux 操作事实迁入 `guidance.ts` 并组合上游指导。以真实 rc.3 Host 服务验证 `offerSkill: true` 只出现共享的 `computer-use`，销毁 provider 后撤回，`false` 不注册，且没有 Linux 命名 skill；测试同时核对 `raw`／`standalone` 和系统输入开关的指导差异。
+2. **已落地：** 保留 rc.3 `installCua` 按 `offerSkill` 自动注册共享 `computer-use` 的路径；本项目另由 `skill.ts` 在相同开关和生命周期下注册窄范围的补充 skill `linux-at-spi-setup`，负责主动告知并执行经用户授权的 shell 启用流程。`guidance.ts` 在技能可用时只给行为规则与技能路由，关闭技能时才内联启用步骤。以真实 rc.3 Host 服务验证 `offerSkill: true` 同时出现两个 skill，销毁 provider 后都撤回，`false` 两个都不注册；测试同时核对主动告知文案、命令归属、`raw`／`standalone` 和系统输入开关的指导差异。
 3. **已落地默认路径：** 以 rc.3 实际类型和运行时更新接缝、配置、启动参数、连接及生命周期；真实 rc.3 `NativeClient` 对 Rust helper 的默认请求与释放检查通过。未实现的 Linux 方法和可选 `heldInputState`／`windowRead`、`prepare` 保持不宣告或不启用；`permissionStatus` 的原始 helper 响应可由 NativeClient 解析，但共享 Host 的 Linux 权限模型仍有上列缺口，不能把该检查当作完整 Host 集成完成。
 4. **已落地元数据与离线检查：** provider/Cargo 版本更新到 `0.3.0-rc.3`，共享库和 Host 服务按 rc.3 角色声明，移除自定义 `dshLinux` 标记；TypeScript 编译、Rust 格式／clippy／测试、原生离线契约及可装的 rc.3 seam 测试可运行。
 5. **已落地行为补齐与 Linux 契约：** 原生 `getCapabilities` 的 `permissions` 只保留 rc.3 的 `accessibility` 和 `screenRecording`，顶层 `systemInput` 由 Host 按配置与运行时决定，不再混入旧 Linux 扩展的内层字段（`permissionStatus` 扩展仍保留旧字段以描述其历史形状）。`listApps` 只列可观察运行实例；`findApps` 提供原始名称和安装项；运行标识按进程生命周期合并两种交互绑定。Linux 指导对未宣告的 `show`、`drag`、`scroll`、`selectText` 给出明确限制，并说明 `activate` 仅用于当前桌面。provider 接受绝对 `helperPath` 覆盖，便于可信包装器和测试使用明确的驱动。新增 [linux-interface.ts](src/cua-linux/linux-interface.ts) 与 [linux-bridge.ts](src/cua-linux/linux-bridge.ts) 在本项目插件层提供原始及程序对象的显式 `mode`／`interaction`、`setInteraction` 和授权后分支；Rust 驱动贯通真实目标选择、原始名称与观察代次。扩展后的 [tests/host-rc3.mjs](tests/host-rc3.mjs) 在真实 rc.3 Host 的 raw 和默认 program 模式中验证参数拒绝早于原生请求、对象切换、幂等和授权后的控制传输；受控对端不替代真实桌面验收。打包清单和 Host Linux 权限集成仍待打包项目；当前桌面 `typeText` 路由及完整安装项主目录仍保持未交付，不纳入“已完成 rc.3 全面对齐”的结论。
@@ -150,7 +150,7 @@ rc.2 的 `compat/` 安装后改写共享包文件只属于旧分发补丁，不�
 | `blockSystemInput` | 可选；覆盖 profile 的系统输入偏好。两者都没有时默认阻止，`false` 也不代表已获本次授权。 |
 | `requireSystemInputApproval` | 默认 `true`；明确请求系统输入时按会话请求批准。虚拟屏自己的座席不使用系统输入授权。 |
 | `agentPreset` | 默认 `"ptc"`：该 preset 获得原始 `cua`，其他 Agent 获得 `cua_run_code`；`false` 全局注册原始 `cua`。实际还取决于所需运行时服务。 |
-| `offerSkill` | 由 rc.3 `CuaConfigFields` 提供，默认 `true`；共享 `installCua` 自动注册 `computer-use`，设为 `false` 时不注册，本项目不再另装 Linux skill。 |
+| `offerSkill` | 由 rc.3 `CuaConfigFields` 提供，默认 `true`；共享 `installCua` 自动注册 `computer-use`，本项目同时注册补充的 `linux-at-spi-setup`；设为 `false` 时两者都不注册，guidance 回退内联 AT-SPI 启用步骤。 |
 | `indicator`、`preview` | 布尔值，均默认 `true`；分别控制 Linux 自有提示与虚拟屏预览，具体行为见 [维护说明](CONTEXT.md#indicators-and-previews)。 |
 | `virtualScreen` | 默认 `{}`；只配置 `width`、`height`，分别默认 1280、720，均为 1–16384 的整数且乘积不得超过 4000 万像素；不提供主题、GTK 主题覆盖或自定义背景字段。 |
 | `timeoutMs`、`screenshotTimeoutMs`、`axTimeoutMs` | 默认分别为 30000、30000、3000 毫秒，正整数；Portal 选窗时间包含在截图期限内，传给驱动的截图期限不超过 `timeoutMs`。 |

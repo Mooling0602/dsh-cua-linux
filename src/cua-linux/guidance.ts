@@ -1,27 +1,24 @@
 /** Linux platform instructions composed with the shared rc.3 CUA guidance. */
 import { COMMON_GUIDANCE, PLATFORM_INPUT_NOTES } from '@deepseek-ai/dsh-cua/guidance'
+import { ATSPI_SETUP_PROCEDURE, ATSPI_SETUP_SKILL_NAME } from './skill.js'
 
-const atspiCommands = [
-  '```sh',
-  'gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Get org.a11y.Status IsEnabled',
-  '```',
-  'If it returns false and the user has authorized enabling accessibility, request the address so the bus starts on demand, then set the value:',
-  '```sh',
-  "gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>'",
-  'gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress',
-  '```',
-  'Repeat the Get check and probe cua.getCapabilities() and cua.findApps() again; a bus address alone does not prove the registry or an application bridge is running. Some applications need the user to restart them with agreement. To restore a setting the user previously disabled, set it back to false in the same logged-in graphical session. Enabling AT-SPI grants neither DSH application access, Portal sharing, nor system input permission.',
-].join('\n')
+const ATSPI_OFFER_GUIDANCE = "For Current Desktop tasks needing dependable element-level or background control, do not silently choose the weaker visual interaction merely because AT-SPI is unavailable or no accessible application is listed. AT-SPI is generally preferable because it exposes app-identified windows, accessibility trees and element-targeted actions. Proactively tell the user that you may be able to check and, with their authorization, enable AT-SPI from their logged-in shell. Explain that this lets local assistive tools read supported applications' accessibility trees, may persist, and does not approve any DSH application, share the screen through Portal or grant system input. Never change accessibility settings without their authorization; respect a refusal or an explicit choice of visual."
 
-/** Linux operation environments, user-mediated capture, and setup facts. */
-export const PLATFORM_GUIDANCE = [
+function platformGuidance(offerSkill: boolean): string {
+  const atspiGuidance = offerSkill
+    ? `${ATSPI_OFFER_GUIDANCE} Before assisting with setup, read the \`${ATSPI_SETUP_SKILL_NAME}\` skill and follow its user-authorized check, enable and restore procedure.`
+    : `${ATSPI_OFFER_GUIDANCE} ${ATSPI_SETUP_PROCEDURE}`
+  return [
   "Linux: application names are raw display names, not screen labels. Before getApp, choose both dimensions explicitly: mode is current (the user's Current Desktop graphical environment) or virtual (the project's Virtual Screen), and interaction is at-spi or visual. Pass them as getApp(selector, { mode, interaction }) in programs, or as params.selector, params.mode and params.interaction to raw getApp. Missing, invalid or extra options are rejected before consent, launch or any driver action. Never infer a mode from a name, session or isRunning value, and never automatically retry in another mode. Current Desktop at-spi uses accessible applications; Current Desktop visual is a deliberately weaker best-effort path that lists fresh windows by title/app ID and treats one listed window as a display observation surface. The Virtual Screen supports both AT-SPI and verified visual windows. Selecting a stopped application in virtual mode with the chosen interaction starts it on the Virtual Screen, which shares the user's files and settings but not its input devices. Current Desktop launch is unavailable. Reading or selecting an application does not itself approve input.",
   "interaction is a live preference, not a launch-only or permanent mode. For a live identity-verified process (strict Virtual Screen or AT-SPI paths), when the user's task permits and the other verified interaction is available, change the same running application with app.setInteraction('visual') or app.setInteraction('at-spi'), or raw setInteraction { appHandle, interaction }. It returns { interaction, changed }: changed is false for an idempotent repeat. It never launches another instance, changes the desktop target, enlarges application consent or enables system input. Failure leaves the preference intact. After changed true, discard old window objects, element IDs, snapshots, screenshot pixels and relative ratios; call app.getWindows() again. Returning to the old interaction does not revive those observations. Do not switch automatically after an operation fails; explain the limitation and let the user or caller choose. Current Desktop visual locators have no process identity to rebind: repeating visual returns changed: false without a liveness check, while switching to or from them reports INTERACTION_UNAVAILABLE and requires a separate explicit getApp selection.",
   'Current Desktop at-spi screenshots use the XDG desktop portal window-only ScreenCast picker on every request. Current Desktop visual screenshots instead ask the user once per driver connection to choose one monitor/output; that output is the whole observed surface, not a verified application window. Tell the user which application, title/app ID hint, display and purpose are involved, and ask them to operate and approve or cancel the Portal picker themselves. Never select, approve, dismiss or bypass a prompt through CUA, scripts, simulated input or another tool. screenRecording reports available backend capability, not prior consent. After cancellation or denial, wait for explicit user permission before trying again. On timeout or another failure, explain what happened and do not automatically reopen the prompt; continue only with independently authorized actions that do not need the refused access. A Portal window screenshot does not attest which application owns the window; a selected-output screenshot also does not prove which window or application is visible. Do not store a session or restore token.',
-  "If AT-SPI is unavailable and the desktop has no accessibility settings panel, help the logged-in user enable it only at their request. Explain that this makes supported applications' accessibility trees available to local assistive tools and may persist. Use the logged-in graphical session, not sudo, a private bus or the Virtual Screen; at-spi2-core and GLib gdbus must be installed. Check first, and do not run Set unless the user authorized enabling it:",
-  atspiCommands,
+  atspiGuidance,
   'On the Current Desktop, app.activate() and at-spi system keyboard input require a desktop backend that reports foreground state: EWMH in a complete X11 session, or a Wayland compositor that advertises the required wlroots foreign-toplevel manager and seat. AT-SPI ACTIVE status is not that authority. The strict at-spi path confirms the selected accessible window is the backend foreground owner before opening an input device and again before dispatch. Current Desktop visual activate is different: it freshly matches the stored title/app ID hint against backend windows, sends one activation request and returns dispatched: true with foregroundChanged: null; it does not confirm focus. Visual keyboard input is global uinput sent to whatever is focused, without a per-app guarantee. Visual pointer coordinates use a fresh screenshot of the selected output and a read-only output-layout probe; if no wlroots output manager or complete X11 root layout is available, pointer input is unsupported. The Virtual Screen uses its own private compositor and input seat instead.',
-].join('\n\n')
+  ].join('\n\n')
+}
+
+/** Linux operation environments, user-mediated capture, and setup facts. */
+export const PLATFORM_GUIDANCE = platformGuidance(true)
 
 const METHOD_DETAILS = new Map<string, string>([
   ['cua.findApps', 'Linux returns raw display names without Current Desktop, Virtual Screen or Visual suffixes. Running AT-SPI/Virtual Screen instances are listed once, alongside fresh Current Desktop visual window locators named by title (or app ID when no title); locators carry no PID or persistent window identity. Installed entries not already represented follow; idle entries have identity null and isRunning false.'],
@@ -61,7 +58,7 @@ const interfaceAdvice = {
  * wrapper appropriate to this connection, so this function does not duplicate
  * that wrapper or the computer-use skill.
  */
-export function linuxGuidance(kind: 'raw' | 'standalone', systemInput: boolean): string {
+export function linuxGuidance(kind: 'raw' | 'standalone', systemInput: boolean, offerSkill = true): string {
   const inputNotes = systemInput ? enabledInputNotes : disabledInputNotes
   const catalog = COMMON_GUIDANCE.replace(
     /^CuaAppInfo = .*$/m,
@@ -79,5 +76,6 @@ export function linuxGuidance(kind: 'raw' | 'standalone', systemInput: boolean):
     const detail = METHOD_DETAILS.get(method)
     return detail === undefined ? entry : `${entry} ${detail}`
   }).replace(PLATFORM_INPUT_NOTES, `${inputNotes}\n`)
-  return `${PLATFORM_GUIDANCE}\n\n${catalog}\n\n${interfaceAdvice[kind]}`
+  const platform = offerSkill ? PLATFORM_GUIDANCE : platformGuidance(false)
+  return `${platform}\n\n${catalog}\n\n${interfaceAdvice[kind]}`
 }

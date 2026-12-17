@@ -10,6 +10,7 @@ import { CuaConfigFields } from '@deepseek-ai/dsh-cua/config'
 import { linuxGuidance } from './guidance.js'
 import { installLinuxInterface } from './linux-interface.js'
 import { createLinuxChannelFactory } from './native-runtime.js'
+import { registerLinuxAtspiSkill } from './skill.js'
 
 type CuaContext = Parameters<typeof installCua>[0]
 
@@ -66,8 +67,9 @@ export function apply(ctx: CuaContext, config: Config): void {
     createChannel,
     acceptsPidSelector: true,
     capabilities,
-    getGuidance: (kind, systemInput) => linuxGuidance(kind, systemInput),
+    getGuidance: (kind, systemInput) => linuxGuidance(kind, systemInput, config.offerSkill),
     permissionParameters: (_method, permission) => ({ permission }),
   } satisfies CuaBackend)
   installLinuxInterface(ctx as any)
+  if (config.offerSkill) registerLinuxAtspiSkill(ctx)
 }

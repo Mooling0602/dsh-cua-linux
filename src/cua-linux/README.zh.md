@@ -50,7 +50,7 @@ config:
 | `preview` | `true` | 允许可选的虚拟屏预览进程及其普通顶层表面；显示失败不会取消私有会话。 |
 | `virtualScreen.width`、`virtualScreen.height` | `1280`、`720` | 私有输出的像素尺寸。每项为 1～16384 的整数，乘积不超过 40,000,000。 |
 
-`agentPreset`、`offerSkill`、`approvalTimeoutMs`、操作期限、响应大小限制和截图尺寸设置等共享字段保持 `rc.3` 的语义。挂载了 skill 注册表时，`offerSkill` 注册共享 `computer-use` skill；`agentPreset: 'ptc'` 暴露 `cua_run_code`，其他预设或 `false` 决定原始 `cua` 工具的呈现方式。设置 `helperPath` 或其他共享字段不会给 Linux 环境和交互方式添加默认值，它们在选择应用时仍然必须显式给出。
+`agentPreset`、`offerSkill`、`approvalTimeoutMs`、操作期限、响应大小限制和截图尺寸设置等共享字段保持 `rc.3` 的语义。挂载了 skill 注册表时，`offerSkill` 注册共享 `computer-use` skill 以及本提供方补充的 `linux-at-spi-setup` skill；提供方卸载时两者都会撤回。设为 `offerSkill: false` 时两者都不注册，Linux 指引会保留内联的 AT-SPI 启用步骤。`agentPreset: 'ptc'` 暴露 `cua_run_code`，其他预设或 `false` 决定原始 `cua` 工具的呈现方式。设置 `helperPath` 或其他共享字段不会给 Linux 环境和交互方式添加默认值，它们在选择应用时仍然必须显式给出。
 
 <a id="interface-semantics"></a>
 ## 接口语义
@@ -109,7 +109,7 @@ DSH 共享 CUA 服务负责应用授权、已保存决定、审批提示和撤�
 
 ### 系统前提
 
-在桌面总线上启用 AT-SPI 会让本地辅助客户端观察无障碍树；它既不批准某个 DSH 应用，也不共享 Portal 输出或授予系统输入。没有桌面设置面板时，平台指引说明了用户如何按请求启用它。`getCapabilities()` 报告无障碍根和 Portal 捕获当前是否可用以及会话是否锁定；提供方的权限状态扩展还报告当前系统输入是否就绪。二者都不是授权记录。Portal 选择是用户决定；当前桌面视觉成功选定一个监视器后只在对应驱动连接的内存中保留到截图失败或连接结束，不持久化，重连后不会静默使用。`/dev/uinput` 访问是当前会话用户持有的操作系统权限；驱动不会为取得它而提权。缺少前提时返回明确的不可用或权限错误，不静默改用其他后端。
+在桌面总线上启用 AT-SPI 会让本地辅助客户端观察无障碍树；它既不批准某个 DSH 应用，也不共享 Portal 输出或授予系统输入。当前桌面任务中 AT-SPI 看起来不可用时，指引要求模型主动说明 AT-SPI 通常比尽力而为的视觉交互更强，并且自己可以在用户授权后从登录会话的 shell 检查并启用它。精确的检查、启用和恢复命令、持久化影响、应用重启前提及授权边界都在 `linux-at-spi-setup` skill 中；模型必须先提供这一选择并等待用户授权，才能修改设置。`getCapabilities()` 报告无障碍根和 Portal 捕获当前是否可用以及会话是否锁定；提供方的权限状态扩展还报告当前系统输入是否就绪。二者都不是授权记录。Portal 选择是用户决定；当前桌面视觉成功选定一个监视器后只在对应驱动连接的内存中保留到截图失败或连接结束，不持久化，重连后不会静默使用。`/dev/uinput` 访问是当前会话用户持有的操作系统权限；驱动不会为取得它而提权。缺少前提时返回明确的不可用或权限错误，不静默改用其他后端。
 
 <a id="interaction-rules"></a>
 ## 交互规范
@@ -127,7 +127,7 @@ DSH 共享 CUA 服务负责应用授权、已保存决定、审批提示和撤�
 
 ### TypeScript 接缝
 
-插件入口是 [index.ts](index.ts)：它通过共享 `installCua` 注册提供方，宣告 Linux 能力，并从 [guidance.ts](guidance.ts) 提供平台指引。[native-runtime.ts](native-runtime.ts) 为每个 Agent 或查询启动一个 Rust helper 并写入内部 `hello` 帧，之后按共享 `NativeClient` 的 JSONL 协议通信。它编译到 `dist/` 下的五个运行模块：`index.js`、`guidance.js`、`native-runtime.js`、`linux-interface.js` 和 `linux-bridge.js`；打包必须包含这五个文件和 locale 文件。
+插件入口是 [index.ts](index.ts)：它通过共享 `installCua` 注册提供方，宣告 Linux 能力，从 [guidance.ts](guidance.ts) 提供平台指引，并在 `offerSkill` 为 true 时注册来自 [skill.ts](skill.ts) 的 Linux 补充 skill。[native-runtime.ts](native-runtime.ts) 为每个 Agent 或查询启动一个 Rust helper 并写入内部 `hello` 帧，之后按共享 `NativeClient` 的 JSONL 协议通信。它编译到 `dist/` 下的六个运行模块：`index.js`、`guidance.js`、`skill.js`、`native-runtime.js`、`linux-interface.js` 和 `linux-bridge.js`；打包必须包含这六个文件和 locale 文件。
 
 共享 `rc.3` 没有扩展严格请求 schema 或程序对象门面的提供方钩子。[linux-interface.ts](linux-interface.ts) 因此保留已注册定义对象，原地包装其可写 schema 和执行函数，并通过共享工具注册表为 `cua_run_code` 安装 Linux 对象包装，卸载提供方时撤销这次 include。[linux-bridge.ts](linux-bridge.ts) 提供程序内的 `getApp` 选项，以及 `app.setInteraction` 和 `app.launch` 行为。这些字段通过原本允许的请求字段组成内部信封传给 Rust；未修改的原版 `rc.3` 客户端不能假定理解 Linux 选项。这项适配固定于 `rc.3`，共享包变化时必须复核；源码依据见 [CONTEXT](../../CONTEXT.md)。
 
@@ -142,11 +142,11 @@ Linux 没有通用的焦点服务，本驱动也不包含 GNOME Shell 或 KWin �
 
 ### 模型可见内容
 
-提供方工具可见时，模型会收到 Linux 平台指引、共享 Computer Use 说明和参数 schema。原始 `cua` 调用会看到 `getApp`、`launchApp` 和 `setInteraction` 上显式的 `mode`、`interaction` 字段；`cua_run_code` 程序通过注入的 Linux 对象门面使用相同选项，同时保留普通 App 和 Window 方法。指引要求模型查看当前发现结果而不是猜 ID，显式选择环境，并通过 `inspect(...)` 展示它需要看到的文字或截图。返回的截图是带实际像素尺寸的已保存附件，只有被展示的图片才进入模型提示。选择应用或保留 App 对象本身不提供无障碍快照，也不批准输入。
+提供方工具可见时，模型会收到 Linux 平台指引、共享 Computer Use 说明和参数 schema。启用 `offerSkill` 时，技能目录还会列出 `linux-at-spi-setup`；指引要求模型在协助设置前阅读它，并在 AT-SPI 缺失时主动提出这条更强的无障碍路径，而不是静默默认采用视觉交互。原始 `cua` 调用会看到 `getApp`、`launchApp` 和 `setInteraction` 上显式的 `mode`、`interaction` 字段；`cua_run_code` 程序通过注入的 Linux 对象门面使用相同选项，同时保留普通 App 和 Window 方法。指引要求模型查看当前发现结果而不是猜 ID，显式选择环境，并通过 `inspect(...)` 展示它需要看到的文字或截图。返回的截图是带实际像素尺寸的已保存附件，只有被展示的图片才进入模型提示。选择应用或保留 App 对象本身不提供无障碍快照，也不批准输入。
 
 ### Token 影响
 
-提供方启用后，平台指引、schema 和操作规则构成固定的提示前缀。在 CUA 程序中，调用把观察结果返回程序内存；只有传给 `inspect` 的值才会作为文字或图片展示给模型。读取更大的树、展示截图或增加检查调用会增加 token。在程序中保留 App 或 Window 对象不会为每个句柄追加 token。能力或效果检查的失败仍会出现在程序结果中，应显式处理，不能靠改用另一条路径隐藏。
+提供方启用后，平台指引、schema 和操作规则构成固定的提示前缀。模型读取 `linux-at-spi-setup` skill 时才加入其设置说明；技能目录只贡献名称和描述。在 CUA 程序中，调用把观察结果返回程序内存；只有传给 `inspect` 的值才会作为文字或图片展示给模型。读取更大的树、展示截图或增加检查调用会增加 token。在程序中保留 App 或 Window 对象不会为每个句柄追加 token。能力或效果检查的失败仍会出现在程序结果中，应显式处理，不能靠改用另一条路径隐藏。
 
 ### KV Cache 影响
 
