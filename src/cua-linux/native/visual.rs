@@ -1,7 +1,7 @@
 //! Window-backed apps. A PID by itself is not an identity.
 use crate::{
     apps::Failure,
-    atspi::{Bus, Running, ROOT},
+    atspi::{Bus, Running},
     capture::{self, Check, Frame, Placement},
     world::{digest, nonce, running_id, Application, Target, WorldId},
 };
@@ -50,34 +50,9 @@ pub fn verify(target: &Target) -> Result<u32, Failure> {
     Ok(*pid)
 }
 
-fn empty_tree(bus: &Bus, peer: &str, check: Check<'_>) -> bool {
-    let Ok(frames) = bus.children(peer, ROOT) else {
-        return false;
-    };
-    for (sender, path) in frames {
-        if sender != peer {
-            continue;
-        }
-        if check().is_err() {
-            return false;
-        }
-        let Ok(children) = bus.children(peer, &path) else {
-            return false;
-        };
-        if children
-            .iter()
-            .any(|(s, p)| s == peer && p.as_str() != "/org/a11y/atspi/null")
-        {
-            return false;
-        }
-    }
-    true
-}
-
 pub fn merge(
     running: &mut Vec<Running>,
     world: WorldId,
-    bus: Option<&Bus>,
     rows: &[Placement],
     check: Check<'_>,
 ) -> Result<(), Failure> {
@@ -96,21 +71,14 @@ pub fn merge(
         let Some((start, exe)) = process(pid) else {
             continue;
         };
-        let mut known = running
+        // A window-backed process can expose an AT-SPI object as well. Keep
+        // both targets so explicit interaction selection does not hide either
+        // capability, and only avoid adding the same Visual target twice.
+        if running
             .iter()
-            .enumerate()
-            .filter(|(_, r)| r.world == world && r.pid == pid);
-        if let Some((idx, existing)) = known.next() {
-            let Target::Atspi { peer, .. } = &existing.target else {
-                continue;
-            };
-            if known.next().is_some()
-                || existing.exe != exe
-                || !bus.is_some_and(|bus| empty_tree(bus, peer, check))
-            {
-                continue;
-            }
-            running.remove(idx);
+            .any(|r| r.world == world && r.pid == pid && matches!(r.target, Target::Visual { .. }))
+        {
+            continue;
         }
         let meta = crate::artwork::metadata(&main.app, Path::new(&exe));
         let name = [&meta.name, &main.title, &main.app]
@@ -310,8 +278,8 @@ mod tests {
         let check = || Ok(());
         let rows = fake.windows(&check).unwrap();
         let mut running = vec![];
-        merge(&mut running, WorldId::VirtualScreen, None, &rows, &check).unwrap();
-        merge(&mut running, WorldId::CurrentDesktop, None, &rows, &check).unwrap();
+        merge(&mut running, WorldId::VirtualScreen, &rows, &check).unwrap();
+        merge(&mut running, WorldId::CurrentDesktop, &rows, &check).unwrap();
         assert_eq!(running.len(), 2);
         assert_ne!(running[0].id, running[1].id);
         let r = running.remove(0);
@@ -333,6 +301,43 @@ mod tests {
             *start_ticks += 1;
         }
         assert_eq!(verify(&app.target), Err(REVOKED));
+    }
+    #[test]
+    fn accessible_process_keeps_its_visual_binding() {
+        let fake = Fake(Cell::new(false));
+        let check = || Ok(());
+        let rows = fake.windows(&check).unwrap();
+        let pid = rows[0].pid;
+        let (start, exe) = process(pid).unwrap();
+        let id = running_id(WorldId::VirtualScreen, pid, start, &exe);
+        let mut running = vec![Running {
+            world: WorldId::VirtualScreen,
+            id: id.clone(),
+            name: "Editor".into(),
+            pid,
+            exe: exe.clone(),
+            target: Target::Atspi {
+                peer: ":1.42".into(),
+                path: crate::atspi::ROOT.into(),
+                pid,
+                executable: exe,
+            },
+        }];
+        merge(&mut running, WorldId::VirtualScreen, &rows, &check).unwrap();
+        assert_eq!(running.len(), 2);
+        assert!(matches!(running[0].target, Target::Atspi { .. }));
+        assert!(matches!(running[1].target, Target::Visual { .. }));
+        assert_eq!(running[0].id, running[1].id);
+
+        merge(&mut running, WorldId::VirtualScreen, &rows, &check).unwrap();
+        assert_eq!(running.len(), 2);
+        assert_eq!(
+            running
+                .iter()
+                .filter(|row| matches!(row.target, Target::Visual { .. }))
+                .count(),
+            1
+        );
     }
     #[test]
     fn window_ids_change_with_the_observation_epoch() {

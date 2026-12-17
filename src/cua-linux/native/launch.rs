@@ -140,13 +140,7 @@ fn running(
     if world.bus().is_none() {
         return Err(MISSING);
     }
-    visual::merge(
-        &mut rows,
-        world.id(),
-        world.bus(),
-        &session.windows(check)?,
-        check,
-    )?;
+    visual::merge(&mut rows, world.id(), &session.windows(check)?, check)?;
     Ok(rows)
 }
 

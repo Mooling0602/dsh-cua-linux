@@ -345,13 +345,7 @@ pub fn discover<S, F>(
     if let Some(session) = session {
         use crate::visual::Source;
         let rows = session.windows(check)?;
-        crate::visual::merge(
-            &mut running,
-            WorldId::VirtualScreen,
-            worlds.virtual_screen.bus(),
-            &rows,
-            check,
-        )?;
+        crate::visual::merge(&mut running, WorldId::VirtualScreen, &rows, check)?;
     }
     let desktop_candidates = match crate::current_visual::candidates(check) {
         Ok(rows) => rows,
@@ -677,12 +671,8 @@ pub fn set_interaction<S, F>(
                 "No virtual visual surface is available",
             ))?;
             let rows = crate::visual::Source::windows(session, check)?;
-            let bus = worlds.owner(handle).and_then(|w| w.bus()).ok_or((
-                "APP_ACCESS_REVOKED",
-                "Application connection is unavailable",
-            ))?;
             let mut visual = vec![];
-            crate::visual::merge(&mut visual, world_id, Some(bus), &rows, check)?;
+            crate::visual::merge(&mut visual, world_id, &rows, check)?;
             let matches: Vec<_> = visual
                 .into_iter()
                 .filter(|row| row.pid == pid && row.exe == exe)
