@@ -42,6 +42,7 @@ for (const text of [rawBlocked, rawAllowed, programAllowed]) {
   assert.match(text, /Current Desktop visual screenshots instead ask the user once/)
   assert(text.includes(`read the \`${LAUNCH_SKILL_NAME}\` skill`))
   assert.match(text, /app\.setInteraction\('visual'\) or app\.setInteraction\('at-spi'\)/)
+  assert.match(text, /Current Desktop supports both interactions through separate getApp selections/)
   assert.match(text, /APP_MODE_MISMATCH/)
   assert.match(text, /INTERACTION_UNAVAILABLE/)
   assert.match(text, /Proactively tell the user that you may be able to check/)

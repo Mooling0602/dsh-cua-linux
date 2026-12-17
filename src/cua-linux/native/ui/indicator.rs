@@ -22,7 +22,7 @@ use std::{
 pub const COBALT: [u8; 4] = [37, 99, 235, 255];
 const BORDER_IDLE: Duration = Duration::from_secs(60);
 const POINTER_IDLE: Duration = Duration::from_secs(30);
-const POINTER_SIZE: u32 = 96;
+pub(super) const POINTER_SIZE: u32 = 96;
 const POINTER_CENTER: i32 = 48;
 const RIPPLE_SECONDS: f64 = 0.55;
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -55,6 +55,11 @@ pub fn border_rgba(width: u32, height: u32) -> Vec<u8> {
         }
     }
     pixels
+}
+
+pub(super) fn ripple_radius(elapsed: Duration) -> Option<i32> {
+    let progress = elapsed.as_secs_f64() / RIPPLE_SECONDS;
+    (progress <= 1.).then(|| (10. + (POINTER_SIZE as f64 / 2. - 16.) * progress) as i32)
 }
 
 /// Cursor dot, optionally ringed by a fading click ripple.
@@ -331,13 +336,10 @@ impl Indicator {
         let Some(started) = self.ripple_started else {
             return pointer_rgba(None, 255);
         };
-        let elapsed = Instant::now().duration_since(started).as_secs_f64();
-        if elapsed > RIPPLE_SECONDS {
+        let Some(radius) = ripple_radius(started.elapsed()) else {
             self.ripple_started = None;
             return pointer_rgba(None, 255);
-        }
-        let radius =
-            (10.0 + (POINTER_SIZE as f64 / 2.0 - 16.0) * (elapsed / RIPPLE_SECONDS)) as i32;
+        };
         self.pointer_frames
             .entry(radius)
             .or_insert_with(|| pointer_rgba(Some(radius), 255))

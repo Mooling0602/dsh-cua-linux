@@ -134,6 +134,15 @@ impl Preview {
 
     fn receive(&mut self, message: &Value) {
         let (region, title) = match message["kind"].as_str() {
+            Some("click") => {
+                if let (Some(x), Some(y)) = (message["x"].as_i64(), message["y"].as_i64()) {
+                    let r = self.region;
+                    if (r.x..r.x + r.width).contains(&x) && (r.y..r.y + r.height).contains(&y) {
+                        self.window.click((x - r.x) as i32, (y - r.y) as i32);
+                    }
+                }
+                return;
+            }
             Some("focus") => {
                 let read = |key: &str| message[key].as_i64().unwrap_or_default();
                 let region = Bounds {

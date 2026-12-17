@@ -443,6 +443,50 @@ mod tests {
 
     #[test]
     #[ignore = "requires private dbus-daemon"]
+    fn current_interactions_stay_separate_even_with_the_same_name() {
+        use crate::world::{Interaction, Target};
+        let (_daemon, _service, bus) = fixture("Editor", false);
+        let mut worlds = crate::world::Worlds::<Bus, String, String>::default();
+        worlds.current.connect(bus);
+        let row = running(&mut worlds.current, &|| Ok(()))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let locator = Target::DesktopVisual {
+            app_id: "Editor".into(),
+            title: row.name.clone(),
+        };
+        for (target, current, other) in [
+            (row.target, Interaction::Atspi, Interaction::Visual),
+            (locator, Interaction::Visual, Interaction::Atspi),
+        ] {
+            let handle = worlds
+                .current
+                .select_as(target.clone(), row.name.clone(), current.key(), current)
+                .unwrap();
+            let (_, app) = worlds.current.resolve(&handle).unwrap();
+            app.epoch = 3;
+            app.frame = Some("frame".into());
+            let mut switch = |to: Interaction| {
+                crate::apps::set_interaction(
+                    &mut worlds,
+                    None,
+                    &serde_json::json!({"appHandle":handle,"interaction":to.key()}),
+                    &|| Ok(()),
+                )
+            };
+            assert_eq!(switch(other).unwrap_err().0, "INTERACTION_UNAVAILABLE");
+            assert_eq!(switch(current).unwrap()["changed"], false);
+            let (_, app) = worlds.current.resolve(&handle).unwrap();
+            assert_eq!(app.target, target);
+            assert_eq!(app.interaction, current);
+            assert_eq!(app.epoch, 3);
+            assert_eq!(app.frame.as_deref(), Some("frame"));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires private dbus-daemon"]
     fn interaction_switch_rebinds_the_same_process_to_its_atspi_object() {
         use crate::world::{Interaction, Target};
         let (_daemon, _service, bus) = fixture("Switch", false);

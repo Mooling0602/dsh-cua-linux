@@ -350,6 +350,12 @@ impl Preview {
         self.send(json!({"kind": "screen"}));
     }
 
+    pub fn click(&mut self, x: u32, y: u32) {
+        if self.running() {
+            self.send(json!({"kind": "click", "x": x, "y": y}));
+        }
+    }
+
     pub fn close(&mut self) {
         self.connection = None;
         if let Some(mut child) = self.process.take() {

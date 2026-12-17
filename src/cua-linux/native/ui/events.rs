@@ -15,6 +15,7 @@ use crate::{
 use serde_json::Value;
 
 pub struct Ui {
+    indicator: bool,
     pub annotations: Annotations,
     pub preview: Preview,
 }
@@ -22,6 +23,7 @@ pub struct Ui {
 impl Ui {
     pub fn new(indicator: bool, preview: bool) -> Self {
         Self {
+            indicator,
             annotations: Annotations::new(indicator),
             preview: Preview::new(preview),
         }
@@ -40,7 +42,13 @@ impl Ui {
     }
 
     pub fn pointer(&mut self, hint: &PointerHint) {
-        self.annotations.pointer(hint.x, hint.y, hint.action);
+        if !self.indicator {
+            return;
+        }
+        match hint.world {
+            WorldId::CurrentDesktop => self.annotations.pointer(hint.x, hint.y, hint.action),
+            WorldId::VirtualScreen => self.preview.click(hint.x as u32, hint.y as u32),
+        }
     }
 
     /// Query the now-current window and push an indicator/preview event.
@@ -63,7 +71,7 @@ impl Ui {
         check: Check<'_>,
     ) -> Option<()> {
         let handle = params.get("appHandle")?.as_str()?;
-        let (world, target, name, authorization) = {
+        let (world, target, name, authorization, epoch) = {
             let owner = worlds.owner(handle)?;
             let world = owner.id();
             let (_, app) = owner.resolve(handle)?;
@@ -72,6 +80,7 @@ impl Ui {
                 app.target.clone(),
                 app.name.clone(),
                 app.authorization.clone(),
+                app.epoch,
             )
         };
         let pid = match &target {
@@ -94,7 +103,7 @@ impl Ui {
                 };
                 raw.into_iter()
                     .filter(|row| row.pid == pid)
-                    .map(|row| visual::contract(world, &authorization, &name, 0, &row))
+                    .map(|row| visual::contract(world, &authorization, &name, epoch, &row))
                     .collect()
             }
             Target::Pending { .. } | Target::DesktopVisual { .. } => return None,

@@ -285,10 +285,10 @@ pub fn parse<'a>(method: &str, p: &'a Value) -> Result<Action<'a>, Failure> {
     })
 }
 
-/// Where a successful current-desktop pointer operation landed, for the
-/// optional visual indicator. It is deliberately not an authorization token.
+/// Coordinates belong only to the indicated output, never to both desktops.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerHint {
+    pub world: crate::world::WorldId,
     pub x: f64,
     pub y: f64,
     pub action: &'static str,
@@ -435,7 +435,10 @@ fn route_internal(
             };
             check()?;
             let seat = s.seat.as_mut().ok_or(UNAVAILABLE)?;
-            execute(seat, action, pointer, check)
+            let click = virtual_click_hint(&app.target, action, pointer.as_ref());
+            let result = execute(seat, action, pointer, check)?;
+            *hint = click;
+            Ok(result)
         }
         WorldId::CurrentDesktop => {
             if matches!(app.target, Target::DesktopVisual { .. }) {
@@ -499,6 +502,27 @@ fn route_desktop_visual(
     result
 }
 
+fn virtual_click_hint(
+    target: &crate::world::Target,
+    action: Action<'_>,
+    pointer: Option<&Pointer>,
+) -> Option<PointerHint> {
+    let (
+        crate::world::Target::Visual { .. },
+        Action::Click { .. },
+        Some(Pointer::Absolute { x, y, .. }),
+    ) = (target, action, pointer)
+    else {
+        return None;
+    };
+    Some(PointerHint {
+        world: crate::world::WorldId::VirtualScreen,
+        x: f64::from(*x),
+        y: f64::from(*y),
+        action: "click",
+    })
+}
+
 fn desktop_visual_pointer(
     frame: &crate::capture::Frame,
     action: Action<'_>,
@@ -518,6 +542,7 @@ fn desktop_visual_pointer(
     Ok((
         Pointer::Fraction(fx, fy),
         PointerHint {
+            world: crate::world::WorldId::CurrentDesktop,
             x,
             y,
             action: match action {
@@ -661,6 +686,47 @@ mod tests {
             self.events.push(Ev::Move(position));
             Ok(())
         }
+    }
+    #[test]
+    fn only_virtual_visual_clicks_get_preview_feedback() {
+        use crate::world::{Target, WorldId};
+        let visual = Target::Visual {
+            pid: 1,
+            start_ticks: 1,
+            executable: "app".into(),
+            app: "app".into(),
+        };
+        let atspi = Target::Atspi {
+            pid: 1,
+            executable: "app".into(),
+            peer: ":1.2".into(),
+            path: "/".into(),
+        };
+        let pointer = Pointer::Absolute {
+            x: 122,
+            y: 77,
+            width: 800,
+            height: 600,
+        };
+        let click = Action::Click {
+            button: 272,
+            count: 1,
+            hold_ms: 20,
+        };
+        assert_eq!(
+            virtual_click_hint(&visual, click, Some(&pointer)),
+            Some(PointerHint {
+                world: WorldId::VirtualScreen,
+                x: 122.,
+                y: 77.,
+                action: "click",
+            })
+        );
+        assert_eq!(virtual_click_hint(&atspi, click, Some(&pointer)), None);
+        assert_eq!(
+            virtual_click_hint(&visual, Action::Move, Some(&pointer)),
+            None
+        );
     }
     #[test]
     fn one_shot_pointer_and_cancel_release() {
@@ -975,6 +1041,7 @@ mod tests {
         assert_eq!(
             hint,
             PointerHint {
+                world: crate::world::WorldId::CurrentDesktop,
                 x: 100.0,
                 y: 170.0,
                 action: "click",

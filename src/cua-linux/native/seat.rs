@@ -48,8 +48,17 @@ delegate_noop!(State:ignore Keyboard);
 delegate_noop!(State:ignore PointerManager);
 delegate_noop!(State:ignore Pointer);
 
+// A client may still be resolving shortcuts when it receives the restored US
+// layout. Never borrow Backspace (14), modifiers or other control keys for text.
+const TEXT_KEYS: [u32; 36] = [
+    2, 3, 4, 5, 6, 7, 8, 9, 10, 11, // 1..0
+    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, // Q..P
+    30, 31, 32, 33, 34, 35, 36, 37, 38, // A..L
+    44, 45, 46, 47, 48, 49, 50, // Z..M
+];
+
 fn text_map(chars: &[char]) -> Result<Vec<u8>, Failure> {
-    if chars.is_empty() || chars.len() > 200 {
+    if chars.is_empty() || chars.len() > TEXT_KEYS.len() {
         return Err(INVALID);
     }
     let mut codes = String::new();
@@ -61,7 +70,7 @@ fn text_map(chars: &[char]) -> Result<Vec<u8>, Failure> {
             c if c.is_control() => return Err(INVALID),
             c => format!("U{:04X}", *c as u32),
         };
-        codes.push_str(&format!("<K{i}> = {};\n", i + 9));
+        codes.push_str(&format!("<K{i}> = {};\n", TEXT_KEYS[i] + 8));
         symbols.push_str(&format!("key <K{i}> {{ [ {sym} ] }};\n"));
     }
     Ok(format!(
@@ -215,17 +224,19 @@ impl Seat {
         {
             return Err(INVALID);
         }
-        for chunk in chars.chunks(200) {
+        for chunk in chars.chunks(TEXT_KEYS.len()) {
             check()?;
             self.map(Some(&text_map(chunk)?))?;
             let result = (|| {
-                for index in 1..=chunk.len() as u32 {
+                for &code in &TEXT_KEYS[..chunk.len()] {
                     check()?;
-                    self.keyboard.key(self.time(), index, 1);
-                    self.keyboard.key(self.time(), index, 0);
+                    self.keyboard.key(self.time(), code, 1);
+                    self.keyboard.key(self.time(), code, 0);
                     self.sync()?;
                 }
-                Ok(())
+                // A Wayland roundtrip fences the compositor, not the app's event
+                // loop. Give queued keys time to drain before changing layouts.
+                crate::input::wait(10, check)
             })();
             let restore = self.map(None);
             result.and(restore)?;
@@ -267,6 +278,19 @@ mod tests {
             assert!(map.contains(item));
         }
         assert_eq!(text_map(&['\0']), Err(INVALID));
-        assert_eq!(text_map(&['a'; 201]), Err(INVALID));
+        assert_eq!(text_map(&['a'; TEXT_KEYS.len() + 1]), Err(INVALID));
+    }
+
+    #[test]
+    fn text_slots_match_printable_us_keys_even_after_layout_restore() {
+        let chars: Vec<_> = "abcdefghijklmnopqrstuvwxyz0123456789".chars().collect();
+        let map = String::from_utf8(text_map(&chars).unwrap()).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for (i, &code) in TEXT_KEYS.iter().enumerate() {
+            assert!(matches!(code, 2..=11 | 16..=25 | 30..=38 | 44..=50));
+            assert!(seen.insert(code));
+            assert!(map.contains(&format!("<K{i}> = {};", code + 8)));
+            assert!(map.contains(&format!("key <K{i}> {{ [ U{:04X} ] }};", chars[i] as u32)));
+        }
     }
 }

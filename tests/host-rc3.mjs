@@ -94,6 +94,15 @@ createInterface({ input: process.stdin }).on('line', line => {
         const control = JSON.parse(Buffer.from(params.elementId.slice('@linux-cua:control:1:'.length), 'hex').toString('utf8'))
         if (control.appHandle !== params.appHandle) return process.stdout.write(JSON.stringify({ id, error: { code: 'INVALID_ARGUMENT', message: 'Control handle mismatch' } }) + '\\n')
         if (control.op === 'setInteraction') {
+          const current = {
+            'linux:visual-1': 'visual',
+            'linux:current-pending-visual': 'visual',
+            'linux:current-pending-at-spi': 'at-spi',
+          }[params.appHandle]
+          if (current) {
+            if (current === control.interaction) return send(id, { interaction: current, changed: false })
+            return process.stdout.write(JSON.stringify({ id, error: { code: 'INTERACTION_UNAVAILABLE', message: 'Select the other interaction with getApp' } }) + '\\n')
+          }
           const changed = interaction !== control.interaction
           interaction = control.interaction
           return send(id, { interaction, changed })
@@ -241,6 +250,9 @@ try {
   assert.equal(prompts, 5)
   assert.equal(currentLaunched.running, true)
   assert.equal(currentLaunched.appHandle, 'linux:current-pending-at-spi')
+  await call('setInteraction', { appHandle: currentLaunched.appHandle, interaction: 'visual' }, /INTERACTION_UNAVAILABLE/)
+  await call('setInteraction', { appHandle: currentVisual.appHandle, interaction: 'at-spi' }, /INTERACTION_UNAVAILABLE/)
+  assert.deepEqual(await call('setInteraction', { appHandle: currentVisual.appHandle, interaction: 'visual' }), { interaction: 'visual', changed: false })
 
   const listed = await call('listWindows', { appHandle })
   assert.equal(listed[0].windowId, 'win-1')
@@ -342,6 +354,10 @@ try {
     "if (!Array.isArray(windows) || windows[0]?.windowId !== 'win-1') fail('original app methods did not survive wrapping')",
     "let launchTarget = await cua.getApp('app-current-pending', { mode: 'current', interaction: 'visual' })",
     "if (launchTarget.appHandle !== 'linux:current-pending-visual') fail('current visual program launch did not keep its approved handle')",
+    "let switchError = ''",
+    "try { await launchTarget.setInteraction('at-spi') } catch (error) { switchError = String(error) }",
+    "if (!switchError.includes('INTERACTION_UNAVAILABLE')) fail('current locator unexpectedly switched: ' + switchError)",
+    "if ((await launchTarget.setInteraction('visual')).changed) fail('failed switch changed the current locator')",
     "const launchWindows = await launchTarget.getWindows()",
     "if (!Array.isArray(launchWindows) || launchWindows.length === 0) fail('current program launch returned no operable handle')",
     "let invalid = ''",
@@ -361,8 +377,9 @@ try {
   const allRows = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   const programLog = allRows.slice(allRows.findLastIndex(row => row.hello) + 1)
   const controls = programLog.filter(row => row.method === 'listActions' && row.params.snapshotId === 'linux-cua-control')
-  assert.equal(controls.length, 4, 'program changes should use authorized Linux control requests')
-  assert.equal(controls.every(row => row.params.appHandle === 'linux:run-1'), true)
+  assert.deepEqual(controls.map(row => row.params.appHandle), [
+    ...Array(4).fill('linux:run-1'), 'linux:current-pending-visual', 'linux:current-pending-visual',
+  ], 'program changes must keep the authorized handle')
   const programGet = programLog.find(row => row.method === 'getApp')
   assert(programGet.params.selector.startsWith('@linux-cua:getApp:1:'), 'program getApp must carry the explicit-options envelope')
   console.log('rc.3 program mode: private binding wrapping, object API, in-place switching and rejection passed')

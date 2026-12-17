@@ -380,10 +380,10 @@ fn main() -> io::Result<()> {
                 if method_name == "launchApp" {
                     ui.offer_preview(screen.as_ref());
                 } else {
+                    ui.annotate(&mut worlds, screen.as_ref(), params, &|| request.check());
                     if let Some(hint) = pointer_hint {
                         ui.pointer(&hint);
                     }
-                    ui.annotate(&mut worlds, screen.as_ref(), params, &|| request.check());
                 }
             }
             result

@@ -2,8 +2,10 @@
 //! grim fixtures; they never connect to the user's desktop.
 use dsh_cua_linux_driver::{
     capture,
+    input::PointerHint,
     session::{Session, VirtualScreen},
-    ui::client::{Annotations, Preview},
+    ui::{client::Annotations, events::Ui},
+    world::WorldId,
 };
 use image::{ImageFormat, Rgba, RgbaImage};
 use serde_json::{json, Value};
@@ -272,6 +274,31 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
         let content = image.get_pixel(240, 180);
         content[0] > 220 && content[1] < 30
     });
+    // No host rule or floating command. Check placement before manipulating it.
+    let tree = host
+        .command("swaymsg")
+        .args(["-r", "-t", "get_tree"])
+        .output()
+        .unwrap();
+    let tree: Value = serde_json::from_slice(&tree.stdout).unwrap();
+    assert!(
+        tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|output| output["nodes"].as_array().into_iter().flatten())
+            .flat_map(|ws| ws["floating_nodes"].as_array().into_iter().flatten())
+            .any(|node| node["app_id"] == "dsh-cua-preview"),
+        "preview did not float"
+    );
+    sway(
+        &host,
+        "[app_id=\"^dsh-cua-preview$\"] border none, resize set 320 240, move position 0 0",
+    );
+    wait_for(&mut guard.0, "native pixels after resize", || {
+        let image = screenshot(&host);
+        (110..190).all(|x| image.get_pixel(x, 180)[if x % 2 == 0 { 2 } else { 0 }] > 220)
+    });
     let image = screenshot(&host);
     assert_eq!(image.dimensions(), (480, 360));
     assert!(
@@ -301,14 +328,34 @@ fn preview_paints_captures_focuses_and_closes_on_private_sway() {
             .is_ok_and(|text| text.lines().any(|line| line == "10,20 200x100"))
     });
 
+    // Crop origin (10,20), quarter-width, half-height; 1.5x host scale.
+    send(&mut connection, json!({"kind":"click","x":60,"y":70}));
+    wait_for(&mut guard.0, "preview dot and expanding ring", || {
+        let image = screenshot(&host);
+        blue(image.get_pixel(120, 180))
+            && (140..175).any(|x| image.get_pixel(x, 180)[2] > 40)
+            && image.get_pixel(240, 180)[1] > 220
+    });
+    wait_for(&mut guard.0, "preview dot expired", || {
+        screenshot(&host).get_pixel(120, 180)[1] > 220
+    });
+    send(&mut connection, json!({"kind":"click","x":10,"y":20}));
+    wait_for(&mut guard.0, "marker clipped at content edge", || {
+        let image = screenshot(&host);
+        blue(image.get_pixel(2, 62)) && image.get_pixel(2, 56)[2] < 100
+    });
+
     send(&mut connection, json!({"kind":"screen"}));
     wait_for(&mut guard.0, "screen again", || {
         let image = screenshot(&host);
         let content = image.get_pixel(240, 180);
         content[0] > 220 && content[1] < 30
     });
-    // A normal toplevel can be floated, resized, and left on another workspace.
-    sway(&host, "[app_id=\"^dsh-cua-preview$\"] floating enable, border none, resize set 180 130, move position 0 0");
+    // A normal toplevel can still be resized and left on another workspace.
+    sway(
+        &host,
+        "[app_id=\"^dsh-cua-preview$\"] resize set 180 130, move position 0 0",
+    );
     wait_for(&mut guard.0, "viewport resize", || {
         let image = screenshot(&host);
         image.get_pixel(135, 100)[0] > 220 && is_black(image.get_pixel(400, 180))
@@ -344,31 +391,39 @@ fn preview_close_is_respected_until_the_session_ends() {
         "DSH_CUA_UI_BIN",
         Some(OsStr::new(env!("CARGO_BIN_EXE_dsh-cua-ui"))),
     );
-    let mut panel = Preview::new(true);
-    let offer = |panel: &mut Preview| {
-        panel.start(
-            source.display().unwrap(),
-            source.runtime().to_str().unwrap(),
-            320,
-            240,
-        )
+    let mut ui = Ui::new(true, true);
+    let hint = PointerHint {
+        world: WorldId::VirtualScreen,
+        x: 160.,
+        y: 120.,
+        action: "click",
     };
-    offer(&mut panel);
+    ui.offer_preview(Some(&source));
     wait_for_screen(&host, "native preview", |img| {
         img.get_pixel(160, 120)[0] > 220
     });
+    ui.pointer(&hint);
+    wait_for_screen(&host, "preview-only marker", |img| {
+        (100..140).any(|y| blue(img.get_pixel(160, y)))
+    });
+    assert!(screenshot(&source).get_pixel(160, 120)[0] > 220);
+    assert!(
+        indicator_child().is_none(),
+        "virtual click started desktop indicator"
+    );
     sway(&host, "[app_id=\"^dsh-cua-preview$\"] kill");
     wait_for_screen(&host, "closed preview", |img| {
-        !panel.running() && is_black(img.get_pixel(160, 120))
+        !ui.preview.running() && is_black(img.get_pixel(160, 120))
     });
-    offer(&mut panel);
-    assert!(!panel.running(), "reopened despite user dismissal");
-    panel.close();
-    offer(&mut panel);
+    ui.offer_preview(Some(&source));
+    ui.pointer(&hint);
+    assert!(!ui.preview.running(), "reopened despite user dismissal");
+    ui.preview.close();
+    ui.offer_preview(Some(&source));
     wait_for_screen(&host, "next session preview", |img| {
         img.get_pixel(160, 120)[0] > 220
     });
-    panel.close();
+    ui.close();
 }
 
 fn indicator_child() -> Option<u32> {

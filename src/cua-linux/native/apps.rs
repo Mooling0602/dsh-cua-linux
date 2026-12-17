@@ -621,7 +621,7 @@ pub fn set_interaction<S, F>(
             }
             return Err((
                 "INTERACTION_UNAVAILABLE",
-                "A Current Desktop visual locator cannot be switched in place; select another mode and interaction explicitly",
+                "A Current Desktop visual locator cannot switch to AT-SPI in place; select a current AT-SPI application with getApp",
             ));
         }
         let pid = match &app.target {

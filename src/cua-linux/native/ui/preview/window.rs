@@ -1,6 +1,9 @@
 //! An ordinary xdg-shell window. The compositor scales the original image in a
 //! synchronized child surface; resizing changes only viewport destinations.
-use crate::ui::paint::{line, load_font, text, Canvas};
+use crate::ui::{
+    indicator::{pointer_rgba, ripple_radius, POINTER_SIZE},
+    paint::{line, load_font, text, Canvas},
+};
 use std::{
     fs::File,
     io::{self, Write},
@@ -9,6 +12,7 @@ use std::{
         unix::net::UnixStream,
     },
     path::Path,
+    time::{Duration, Instant},
 };
 use wayland_client::{
     delegate_noop,
@@ -69,9 +73,19 @@ impl Frame {
     }
 
     fn attach(self, surface: &wl_surface::WlSurface, shm: &wl_shm::WlShm, qh: &QueueHandle<State>) {
+        self.attach_as(surface, shm, qh, wl_shm::Format::Xrgb8888);
+    }
+
+    fn attach_as(
+        self,
+        surface: &wl_surface::WlSurface,
+        shm: &wl_shm::WlShm,
+        qh: &QueueHandle<State>,
+        format: wl_shm::Format,
+    ) {
         let (w, h) = self.size;
         let pool = shm.create_pool(self.file.as_fd(), w * h * 4, qh, ());
-        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, qh, ());
+        let buffer = pool.create_buffer(0, w, h, w * 4, format, qh, ());
         pool.destroy();
         surface.attach(Some(&buffer), 0, 0);
         surface.damage(0, 0, i32::MAX, i32::MAX);
@@ -101,6 +115,9 @@ struct State {
     window: xdg_toplevel::XdgToplevel,
     shm: wl_shm::WlShm,
     content: Child,
+    marker: Child,
+    click: Option<(i32, i32, Instant)>,
+    marker_radius: Option<i32>,
     header: Child,
     title: String,
     font: Option<fontdue::Font>,
@@ -136,14 +153,19 @@ impl Window {
         let sub: wl_subcompositor::WlSubcompositor = globals.bind(qh, 1..=1, ())?;
         let shm = globals.bind(qh, 1..=1, ())?;
         let views: wp_viewporter::WpViewporter = globals.bind(qh, 1..=1, ())?;
-        let shell: xdg_wm_base::XdgWmBase = globals.bind(qh, 1..=1, ())?;
+        let shell: xdg_wm_base::XdgWmBase = globals.bind(qh, 1..=4, ())?;
         let root = compositor.create_surface(qh, ());
         let matte = views.get_viewport(&root, qh, ());
         let xdg = shell.get_xdg_surface(&root, qh, ());
         let window = xdg.get_toplevel(qh, ());
         window.set_app_id("dsh-cua-preview".into());
         window.set_title(title.to_owned());
-        window.set_min_size(MIN.0, MIN.1);
+        // xdg-shell has no float request. Tilers may float a fixed-size
+        // toplevel at map time. Release both constraints after its first frame.
+        let (w, h) = fit((source.0.min(760), source.1.min(640)), source);
+        let size = (w.max(MIN.0), h.max(MIN.1));
+        window.set_min_size(size.0, size.1);
+        window.set_max_size(size.0, size.1);
         if let Ok(manager) =
             globals.bind::<decorations::ZxdgDecorationManagerV1, _, _>(qh, 1..=1, ())
         {
@@ -167,7 +189,7 @@ impl Window {
         };
         let content = child();
         let header = child();
-        let (w, h) = fit((source.0.min(760), source.1.min(640)), source);
+        let marker = child();
         root.commit(); // xdg-shell requires an initial commit without a buffer.
         Ok(Self {
             queue,
@@ -177,11 +199,14 @@ impl Window {
                 window,
                 shm,
                 content,
+                marker,
+                click: None,
+                marker_radius: None,
                 header,
                 title: title.to_owned(),
                 font: None,
                 header_width: 0,
-                size: (w.max(MIN.0), h.max(MIN.1)),
+                size,
                 source: None,
                 pointer: None,
                 cursor: (0., 0.),
@@ -201,7 +226,14 @@ impl Window {
         s.header_width = 0;
         s.source = None;
         s.content.clear();
+        s.click = None;
+        s.marker.clear();
         s.dirty = true;
+    }
+
+    pub(super) fn click(&mut self, x: i32, y: i32) {
+        self.state.click = Some((x, y, Instant::now()));
+        self.state.dirty = true;
     }
 
     pub(super) fn ready(&self) -> bool {
@@ -223,6 +255,18 @@ impl Window {
         q.dispatch_pending(s)?;
         if s.closed {
             return Ok(false);
+        }
+        if let Some((_, _, start)) = s.click {
+            let elapsed = start.elapsed();
+            if elapsed >= Duration::from_millis(900) {
+                s.click = None;
+                s.marker.clear();
+                s.dirty = true;
+            } else {
+                let radius = ripple_radius(elapsed);
+                s.dirty |= radius != s.marker_radius;
+                s.marker_radius = radius;
+            }
         }
         if s.configured && s.dirty {
             s.layout(&q.handle())?;
@@ -300,8 +344,34 @@ impl State {
         }
         if let Some(source) = self.source {
             let (cw, ch) = fit((w, h - bar), source);
-            self.content
-                .place((w - cw) / 2, bar + (h - bar - ch) / 2, (cw, ch));
+            let (left, top) = ((w - cw) / 2, bar + (h - bar - ch) / 2);
+            self.content.place(left, top, (cw, ch));
+            if let Some((x, y, _)) = self.click {
+                // The marker is a click-through child of the host preview only.
+                // Clip it to the fitted content, including at the very edges.
+                let side = POINTER_SIZE as i32;
+                let axis = |p: i32, src: i32, dst: i32| {
+                    let pos = (i64::from(p) * i64::from(dst) / i64::from(src)) as i32 - side / 2;
+                    let start = pos.max(0);
+                    (start, start - pos, dst.min(pos + side) - start)
+                };
+                let (dx, sx, mw) = axis(x, source.0, cw);
+                let (dy, sy, mh) = axis(y, source.1, ch);
+                let pixels =
+                    crate::overlay::premultiplied_bgra(&pointer_rgba(self.marker_radius, 255));
+                if let Ok(frame) = Frame::new((side, side), &pixels) {
+                    frame.attach_as(
+                        &self.marker.surface,
+                        &self.shm,
+                        qh,
+                        wl_shm::Format::Argb8888,
+                    );
+                    self.marker
+                        .viewport
+                        .set_source(sx.into(), sy.into(), mw.into(), mh.into());
+                    self.marker.place(left + dx, top + dy, (mw, mh));
+                }
+            }
         }
         self.root.commit();
         Ok(())
@@ -341,6 +411,21 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for State {
         buffer.destroy();
     }
 }
+struct Mapped;
+impl Dispatch<wl_callback::WlCallback, Mapped> for State {
+    fn event(
+        s: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &Mapped,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        s.window.set_min_size(MIN.0, MIN.1);
+        s.window.set_max_size(0, 0);
+        s.root.commit();
+    }
+}
 impl Dispatch<wl_callback::WlCallback, ()> for State {
     fn event(
         s: &mut Self,
@@ -377,6 +462,14 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match e {
+            xdg_toplevel::Event::ConfigureBounds { width, height }
+                if !s.configured && width > 0 && height > 0 =>
+            {
+                let (w, h) = fit((width.min(s.size.0), height.min(s.size.1)), s.size);
+                s.size = (w.max(MIN.0), h.max(MIN.1));
+                s.window.set_min_size(s.size.0, s.size.1);
+                s.window.set_max_size(s.size.0, s.size.1);
+            }
             xdg_toplevel::Event::Configure { width, height, .. } => {
                 if width > 0 {
                     s.size.0 = width;
@@ -421,6 +514,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for State {
                     return;
                 };
                 matte.attach(&s.root, &s.shm, qh);
+                s.root.frame(qh, Mapped);
                 s.configured = true;
             }
             s.dirty = true;
