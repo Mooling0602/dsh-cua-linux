@@ -5,7 +5,8 @@ export const LAUNCH_SKILL_NAME = 'linux-app-launch'
 
 /** Commands used by the skill, and by guidance only when skills are disabled. */
 export const ATSPI_SETUP_PROCEDURE = [
-  "Use the logged-in user's graphical session, never `sudo`, a private session bus or the Virtual Screen. `at-spi2-core` and GLib's `gdbus` must be installed; do not install packages or elevate privileges without separate explicit permission. Check the current value first:",
+  "Use the logged-in user's graphical session for AT-SPI checks and changes. Do not substitute a root or `sudo` session, a private session bus or the Virtual Screen for that desktop. DSH and this plugin do not enable AT-SPI, install its services or configure the desktop environment. With the user's authorization, you are responsible for diagnosing and resolving setup problems yourself; the commands below are a starting point, not a guarantee for every distribution or session.",
+  "`gdbus` must be available. Check the current value first:",
   '```sh',
   'gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Get org.a11y.Status IsEnabled',
   '```',
@@ -15,9 +16,11 @@ export const ATSPI_SETUP_PROCEDURE = [
   'gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress',
   '```',
   'Repeat the Get check and probe `cua.getCapabilities()` and `cua.findApps()` again. A bus address alone does not prove the registry or an application bridge is running. Some applications need the user to restart them with agreement. To restore a setting the user previously disabled, set it back to false in the same logged-in graphical session. Enabling AT-SPI grants neither DSH application access, Portal sharing, nor system input permission.',
+  "If a command fails, do not stop there, blame the plugin or wait for the plugin framework to enable accessibility. Diagnose the actual desktop environment and adapt. `ServiceUnknown` or `org.a11y.Bus` not being activatable usually means the accessibility bus service or its activation files are missing from the running session, not that `IsEnabled` returned false. Confirm that you are inspecting the same user's session bus, runtime directory and Wayland/X display as the desktop. Inspect the environment inherited by the desktop and apps for bridge-disabling settings such as `GTK_A11Y=none`, `NO_AT_BRIDGE=1` or a stale `AT_SPI_BUS_ADDRESS`.",
+  "Check whether `at-spi2-core`, the `org.a11y.Bus` D-Bus activation service and any accessibility bus launcher are installed and discoverable in that session, including on NixOS and other non-FHS layouts. Resolve the cause using distribution- and session-appropriate tools and configuration, then re-check the real bus address, enabled state and application discovery. If the fix requires installing packages, elevating privileges, changing system configuration or restarting the desktop or apps, explain the exact need and obtain separate explicit permission before taking that step. Report only the concrete remaining action after you have diagnosed the cause.",
 ].join('\n')
 
-const SKILL_DESCRIPTION = 'MUST read on Linux before choosing Current Desktop visual just because AT-SPI is unavailable or no accessible app is listed, and before telling the user accessibility cannot be enabled. Explains how to offer user-authorized shell-assisted AT-SPI setup, its privacy and persistence effects, and how to check, enable and restore it.'
+const SKILL_DESCRIPTION = 'MUST read on Linux before choosing Current Desktop visual just because AT-SPI is unavailable or no accessible app is listed, and before telling the user accessibility cannot be enabled. Explains how to offer user-authorized AT-SPI setup, its privacy and persistence effects, and how to diagnose, check, enable and restore it yourself when baseline shell commands fail; the plugin does not enable AT-SPI.'
 
 const CONTENT = [
   '# Enabling AT-SPI accessibility on Linux',
@@ -28,19 +31,19 @@ const CONTENT = [
   '',
   'For Current Desktop tasks needing dependable element-level or background control, AT-SPI is generally the stronger choice: it exposes app-identified windows, live accessibility trees and element-targeted actions. Current Desktop visual is deliberately best-effort. It locates windows only by title or app ID, treats one user-selected display output as the whole observation surface, does not verify application ownership, and cannot confine input to an application.',
   '',
-  'Do not silently make Current Desktop visual the default or imply that it is equivalent to AT-SPI. When AT-SPI appears unavailable or the requested app is missing from accessible discovery, proactively tell the user that you can check accessibility and, with their authorization, enable AT-SPI from their logged-in shell. Explain the scope in plain words:',
+  'Do not silently make Current Desktop visual the default or imply that it is equivalent to AT-SPI. When AT-SPI appears unavailable or the requested app is missing from accessible discovery, proactively tell the user that you can check accessibility and, with their authorization, diagnose and enable AT-SPI in their logged-in session. DSH and this plugin do not enable AT-SPI for the user. Explain the scope in plain words:',
   '',
   "- Enabling AT-SPI lets local assistive tools read supported applications' accessibility trees, including this agent while the setting is on, and the setting may persist beyond this task.",
   "- It does not approve any DSH application, choose or share a screen in the Portal, or grant system input permission.",
   '- Some applications or desktops still may not expose an accessibility tree, and some applications may need the user to restart them before their tree appears.',
   '',
-  'Offer to check and enable it, then wait for the user to authorize that assistance. Respect a refusal or an explicit choice of visual. Do not toggle the setting silently, do not switch interactions automatically after a failed operation, and do not repeatedly press the offer after the user declines.',
+  'Offer to check and enable it, then wait for the user to authorize that assistance. Respect a refusal or an explicit choice of visual. Do not toggle the setting silently, do not switch interactions automatically after a failed operation, and do not repeatedly press the offer after the user declines. Once authorized, own the setup: the commands are examples, not the end of your work. If they do not apply to the real environment, investigate and solve the actual problem within the granted scope instead of treating the first shell error as a final blocker.',
   '',
-  '## Check and enable it with the user',
+  '## Diagnose, check and enable it with the user',
   '',
   ATSPI_SETUP_PROCEDURE,
   '',
-  'If the check already reports true, do not write the setting again. Investigate with the user whether the target application exposes its accessibility bridge: enabled AT-SPI does not guarantee that an application exposes a tree.',
+  'If the check already reports true, do not write the setting again. Investigate whether the target application exposes its accessibility bridge: enabled AT-SPI does not guarantee that an application exposes a tree. If the baseline check cannot reach the bus at all, follow the troubleshooting guidance in the setup procedure instead of concluding that accessibility is impossible.',
   '',
   '## If enabling does not help',
   '',
