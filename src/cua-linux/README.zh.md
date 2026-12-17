@@ -47,10 +47,12 @@ config:
 | --- | --- | --- |
 | `helperPath` | 包内的 `../bin/dsh-cua-atspi` | 匹配驱动二进制的绝对路径；相对路径在启动前被拒绝。插件与驱动必须使用同一套 `hello` 和请求契约。 |
 | `screenshotTimeoutMs` | `30000` | 单次截图请求的截止时间，包含用户在当前桌面 Portal 选窗中花费的时间；实际值受 `timeoutMs` 上限约束。 |
-| `saveScreenCaptureAuthorization` | `false` | **保存屏幕捕获授权**。打包版“自动电脑操作”设置的**偏好设置**会显示同名开关并写入 Linux 提供方的这个选项；它保存在 `cua-linux` 配置条目中。开启后，驱动为当前桌面监视器流向 Portal 请求持久选择，只把 Portal 返回的不透明恢复令牌保存到私有状态文件，并在后续新建的驱动连接中提交。关闭时不读取也不写入令牌，并在 helper 启动时忘记本地令牌。 |
+| `saveScreenCaptureAuthorization` | `false` | **保存屏幕捕获授权**。打包版“自动电脑操作”设置的**偏好设置**会显示标题来自本包 locale 资源的开关，并写入 Linux 提供方的这个选项；它保存在 `cua-linux` 配置条目中。开启后，驱动为当前桌面监视器流向 Portal 请求持久选择，只把 Portal 返回的不透明恢复令牌保存到私有状态文件，并在后续新建的驱动连接中提交。关闭时不读取也不写入令牌，并在 helper 启动时忘记本地令牌。 |
 | `indicator` | `true` | 允许可选的桌面指示器进程及其 layer-shell 表面；显示失败不会取消应用操作。 |
 | `preview` | `true` | 允许可选的虚拟屏预览进程及其普通顶层表面；显示失败不会取消私有会话。 |
 | `virtualScreen.width`、`virtualScreen.height` | `1280`、`720` | 私有输出的像素尺寸。每项为 1～16384 的整数，乘积不超过 40,000,000。 |
+
+[locale](locale/) 下导出的资源同时包含插件显示元数据，以及提供方负责的设置标题和说明。`en` 与 `zh` 都在 `settings.saveScreenCaptureAuthorization.title` 和 `settings.saveScreenCaptureAuthorization.description` 下提供对应文案，与官方插件 locale 的覆盖范围一致。这些文案描述本驱动的 Portal 恢复令牌行为，与设置实现一起维护；其他客户端语言使用英文资源。rc.3 打包版的权限页补丁负责在**偏好设置**中渲染该开关，并必须从插件导出的 locale 资源读取文案，而非在打包补丁中维护硬编码翻译；rc.3 共享 `ui-cua` 尚无提供方贡献偏好项的接口，因此开关组件本身暂未归属本包。
 
 `agentPreset`、`offerSkill`、`approvalTimeoutMs`、操作期限、响应大小限制和截图尺寸设置等共享字段保持 `rc.3` 的语义。挂载了 skill 注册表时，`offerSkill` 注册共享 `computer-use` skill 以及本提供方补充的 `linux-at-spi-setup` 与 `linux-app-launch` skill；提供方卸载时这些都会撤回。设为 `offerSkill: false` 时均不注册，Linux 指引会保留内联的 AT-SPI 启用步骤和启动规范。`agentPreset: 'ptc'` 暴露 `cua_run_code`，其他预设或 `false` 决定原始 `cua` 工具的呈现方式。设置 `helperPath` 或其他共享字段不会给 Linux 环境和交互方式添加默认值，它们在选择应用时仍然必须显式给出。
 
@@ -90,7 +92,7 @@ config:
 
 当前桌面的 AT-SPI 窗口截图每次新开仅面向窗口的 XDG Desktop Portal ScreenCast 选择器；Portal 把流限制在所选窗口上，却不证明所属应用，因此这种窗口截图不能授权坐标指针输入。当前桌面视觉截图改为首次成功捕获时打开仅面向监视器的 ScreenCast 选择器，并在该驱动连接内保留用户选定的这个单输出会话；用户只需要选一次输出，后续捕获复用它而不再次弹出选择器。每帧通过 PipeWire／GStreamer 获取，报告合成器坐标中的输出逻辑边界，捕获错误、取消、撤销或断连后丢弃会话；默认不保存恢复令牌或持久授权。视觉截图展示整个所选输出，不证明可见窗口或应用。取消返回 `SCREENSHOT_CANCELLED`，明确拒绝返回 `PERMISSION_DENIED`，缺少 Portal、监看源或 GStreamer 返回 `UNSUPPORTED_OPERATION`。`screenRecording` 只表示后端可用，不表示用户已经同意。
 
-开启 `saveScreenCaptureAuthorization` 后，驱动还会为该监视器会话向 Portal 请求持久选择（`persist_mode: 2`），并在有已保存令牌时提交 `restore_token`。Portal 在 `Start` 中返回新的不透明恢复令牌后，驱动将其原子写入 `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token`；`XDG_STATE_HOME` 未设置或为相对路径时，使用 `~/.local/state/dsh-cua-linux/screencast-restore-token`。目录权限为私有的 `0700`，令牌文件权限为 `0600`，不会写入日志或由协议返回，读取时不跟随符号链接。后续新建的驱动连接会提交该令牌，使 Portal 可以恢复用户先前选择的输出而不再弹窗；Portal 仍可要求重新选择，也可能拒绝或撤销令牌。如果使用已保存令牌的恢复尝试被取消或明确拒绝，驱动会忘记过期的本地令牌。关闭该选项后不再读取令牌或请求持久化，并在 helper 启动时移除本地令牌；它本身不会撤销 Portal 保存的授权。仅窗口的 AT-SPI 捕获从不请求持久化，也不使用该令牌。在打包版 Linux 设置界面中，**保存屏幕捕获授权**是**偏好设置**下的可选开关，直接读写该提供方选项；写入被拒绝时会显示设置保存错误。
+开启 `saveScreenCaptureAuthorization` 后，驱动还会为该监视器会话向 Portal 请求持久选择（`persist_mode: 2`），并在有已保存令牌时提交 `restore_token`。Portal 在 `Start` 中返回新的不透明恢复令牌后，驱动将其原子写入 `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token`；`XDG_STATE_HOME` 未设置或为相对路径时，使用 `~/.local/state/dsh-cua-linux/screencast-restore-token`。目录权限为私有的 `0700`，令牌文件权限为 `0600`，不会写入日志或由协议返回，读取时不跟随符号链接。后续新建的驱动连接会提交该令牌，使 Portal 可以恢复用户先前选择的输出而不再弹窗；Portal 仍可要求重新选择，也可能拒绝或撤销令牌。如果使用已保存令牌的恢复尝试被取消或明确拒绝，驱动会忘记过期的本地令牌。关闭该选项后不再读取令牌或请求持久化，并在 helper 启动时移除本地令牌；它本身不会撤销 Portal 保存的授权。仅窗口的 AT-SPI 捕获从不请求持久化，也不使用该令牌。在打包版 Linux 设置界面中，**偏好设置**下的可选开关直接读写该提供方选项；写入被拒绝时会显示设置保存错误。开关的标题与说明来自本包的 locale 资源，而不是硬编码在打包补丁中。
 
 虚拟屏的截图直接从私有合成器取得，不打开 Portal 对话框。一次成功的新截图会为该选定窗口建立已验证的视觉坐标帧。坐标 `click` 和指针移动由私有座席处理并要求该帧；`drag` 不在提供的方法中。`getState` 返回完整树，截图响应分别给出编码图实际像素尺寸和原生窗口边界。完成观察后可传交付截图像素或受支持的整数千分比相对坐标；窗口移动、改变大小、被替换或重新绑定交互都会使帧失效。当前桌面视觉截图只为所选监视器上的全局 `uinput` 建立输出局部屏幕坐标，不证明某个应用窗口；当前桌面的 AT-SPI Portal 截图仍然有意不能作为指针帧。当可选 `indicator` 已开启且宿主 Wayland 合成器支持 layer-shell 时，当前桌面视觉中一次成功的 `mouseMove` 或 `click` 还会在映射后的合成器坐标尽力绘制指针标记，并在点击时显示涟漪。这只是派发后的反馈，既不改变输入是否获准，也不证明哪个窗口收到事件。当前桌面视觉定位项不绘制跟随窗口的蓝框，因为整输出观察没有经过验证的应用窗口矩形，给所选监视器描边会被误认为应用窗口。
 
@@ -131,7 +133,7 @@ DSH 共享 CUA 服务负责应用授权、已保存决定、审批提示和撤�
 
 ### TypeScript 接缝
 
-插件入口是 [index.ts](index.ts)：它通过共享 `installCua` 注册提供方，宣告 Linux 能力，从 [guidance.ts](guidance.ts) 提供平台指引，并在 `offerSkill` 为 true 时注册来自 [skill.ts](skill.ts) 的 Linux 补充 skill。[native-runtime.ts](native-runtime.ts) 为每个 Agent 或查询启动一个 Rust helper 并写入内部 `hello` 帧，之后按共享 `NativeClient` 的 JSONL 协议通信。它编译到 `dist/` 下的六个运行模块：`index.js`、`guidance.js`、`skill.js`、`native-runtime.js`、`linux-interface.js` 和 `linux-bridge.js`；打包必须包含这六个文件和 locale 文件。
+插件入口是 [index.ts](index.ts)：它通过共享 `installCua` 注册提供方，宣告 Linux 能力，从 [guidance.ts](guidance.ts) 提供平台指引，并在 `offerSkill` 为 true 时注册来自 [skill.ts](skill.ts) 的 Linux 补充 skill。[native-runtime.ts](native-runtime.ts) 为每个 Agent 或查询启动一个 Rust helper 并写入内部 `hello` 帧，之后按共享 `NativeClient` 的 JSONL 协议通信。它编译到 `dist/` 下的六个运行模块：`index.js`、`guidance.js`、`skill.js`、`native-runtime.js`、`linux-interface.js` 和 `linux-bridge.js`；打包必须包含这六个文件和导出的 locale 资源（包含设置文案）。
 
 共享 `rc.3` 没有扩展严格请求 schema 或程序对象门面的提供方钩子。[linux-interface.ts](linux-interface.ts) 因此保留已注册定义对象，原地包装其可写 schema 和执行函数，并通过共享工具注册表为 `cua_run_code` 安装 Linux 对象包装，卸载提供方时撤销这次 include。[linux-bridge.ts](linux-bridge.ts) 提供程序内的 `getApp` 选项，以及 `app.setInteraction` 和 `app.launch` 行为。这些字段通过原本允许的请求字段组成内部信封传给 Rust；未修改的原版 `rc.3` 客户端不能假定理解 Linux 选项。这项适配固定于 `rc.3`，共享包变化时必须复核；源码依据见 [CONTEXT](../../CONTEXT.md)。
 

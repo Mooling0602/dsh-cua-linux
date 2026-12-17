@@ -38,10 +38,21 @@ for (const bad of [{ screenshotTimeoutMs: 0 }, { indicator: 'off' }, { preview: 
 }
 assert.throws(() => plugin.apply({}, plugin.Config({ virtualScreen: { width: 8000, height: 5001 } })), /40 million/)
 for (const locale of ['zh', 'en']) {
-  const { meta } = local(`${pkg.name}/locale/${locale}.json`)
-  assert.match(meta.title, /Linux/)
-  assert.match(meta.description, /Linux/)
+  const resource = local(`${pkg.name}/locale/${locale}.json`)
+  assert.match(resource.meta.title, /Linux/)
+  assert.match(resource.meta.description, /Linux/)
+  const preference = resource.settings?.saveScreenCaptureAuthorization
+  assert.deepEqual(Object.keys(preference).sort(), ['description', 'title'], `${locale}: unexpected preference metadata`)
+  assert.equal(typeof preference.title, 'string')
+  assert.equal(typeof preference.description, 'string')
+  assert(preference.title.trim().length > 0, `${locale}: empty preference title`)
+  assert(preference.description.includes('Portal'), `${locale}: description must explain the Portal token behavior`)
+  assert(preference.description.length > preference.title.length, `${locale}: preference description must explain the setting`)
 }
+assert.equal(local(`${pkg.name}/locale/en.json`).settings.saveScreenCaptureAuthorization.title,
+  'Save screen capture authorization')
+assert.equal(local(`${pkg.name}/locale/zh.json`).settings.saveScreenCaptureAuthorization.title,
+  '保存屏幕捕获授权')
 assert(!existsSync(join(dir, 'dsh-computer-use-linux')),
   'The Linux backend must not install a separate skill file named for itself')
 
