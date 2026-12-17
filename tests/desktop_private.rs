@@ -819,6 +819,103 @@ fn private_headless_umbriel_activates_and_verifies_only_the_foreground_window() 
     );
 }
 
+#[test]
+#[ignore = "requires headless Umbriel, Zenity, dbus-daemon and at-spi2-core on PATH"]
+fn private_headless_umbriel_refreshes_new_windows_on_an_existing_backend() {
+    let mut desktop = PrivateDesktop::start();
+    let mut backend = desktop::open(&checked).expect("private wlroots backend");
+    let before = backend.windows(&checked).expect("initial window snapshot");
+    assert!(before.iter().all(|window| window.title != ALPHA_TITLE));
+
+    desktop.launch_zenity(
+        "zenity-refresh",
+        ALPHA_TITLE,
+        "New window on existing backend",
+    );
+    let rows = wait_until(
+        "new wlroots toplevel on an existing backend",
+        Duration::from_secs(5),
+        || {
+            desktop.ensure_running("umbriel");
+            desktop.ensure_running("zenity-refresh");
+            let rows = backend.windows(&checked).ok()?;
+            rows.iter()
+                .any(|window| window.title == ALPHA_TITLE)
+                .then_some(rows)
+        },
+    );
+    let alpha = rows
+        .iter()
+        .find(|window| window.title == ALPHA_TITLE)
+        .expect("new title in refreshed rows");
+    assert!(alpha.id.starts_with("wlr:"));
+    assert!(!alpha.app_id.as_deref().unwrap_or_default().is_empty());
+    assert!(alpha.pid.is_none());
+    desktop.shutdown();
+}
+
+#[test]
+#[ignore = "requires headless Umbriel, Zenity, dbus-daemon and at-spi2-core on PATH"]
+fn private_headless_umbriel_launches_a_current_desktop_visual_window() {
+    const TITLE: &str = "DSH CUA Launch Fixture";
+    let mut desktop = PrivateDesktop::start();
+    let zenity = find_tool("zenity");
+    let applications = desktop.runtime.join("data/applications");
+    fs::create_dir_all(&applications).unwrap();
+    fs::write(
+        applications.join("dsh-cua-launch-fixture.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName={TITLE}\nExec=\"{}\" --info --title=\"{TITLE}\" --text=\"Launched through cua\" --timeout=4\n",
+            zenity.display()
+        ),
+    )
+    .unwrap();
+
+    let mut driver = Driver::start(&desktop);
+    let payload = json!({
+        "selector": "dsh-cua-launch-fixture",
+        "mode": "current",
+        "interaction": "visual",
+    })
+    .to_string();
+    let selector: String = payload.bytes().map(|byte| format!("{byte:02x}")).collect();
+    let pending = driver.call(
+        "getApp",
+        json!({"selector": format!("@linux-cua:getApp:1:{selector}")}),
+    );
+    assert_eq!(pending["running"], false, "{pending}");
+    let handle = pending["appHandle"].as_str().expect("pending handle");
+
+    let started = Instant::now();
+    let launched = driver.call(
+        "launchApp",
+        json!({"appHandle": handle, "mode": "current", "interaction": "visual"}),
+    );
+    println!(
+        "current visual launch returned in {:?}: {launched}",
+        started.elapsed()
+    );
+    assert_eq!(launched["running"], true, "{launched}");
+    assert_eq!(launched["appHandle"], handle, "{launched}");
+    assert_eq!(launched["name"], TITLE, "{launched}");
+    let windows = driver.call("listWindows", json!({"appHandle": handle}));
+    assert!(
+        windows.as_array().is_some_and(|rows| !rows.is_empty()),
+        "launched visual handle has no observation surface: {windows}"
+    );
+
+    // Zenity owns this fixture and exits after --timeout; wait for the
+    // compositor to drop it before tearing down the private desktop.
+    wait_until("launch fixture to close", Duration::from_secs(8), || {
+        desktop.ensure_running("umbriel");
+        let rows = backend_windows().ok()?;
+        rows.iter()
+            .all(|window| window.title != TITLE)
+            .then_some(())
+    });
+    desktop.shutdown();
+}
+
 fn status_3(status: &Value) -> Value {
     json!({
         "accessibility": status["accessibility"],

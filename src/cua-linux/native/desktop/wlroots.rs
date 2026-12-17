@@ -135,9 +135,6 @@ impl Wlroots {
             .dispatch_pending(&mut self.state)
             .map_err(|_| UNAVAILABLE)?;
         self.connection.flush().map_err(|_| UNAVAILABLE)?;
-        if timeout.is_zero() {
-            return Ok(());
-        }
         let Some(guard) = self.connection.prepare_read() else {
             return Ok(());
         };
@@ -146,7 +143,9 @@ impl Wlroots {
             events: libc::POLLIN,
             revents: 0,
         };
-        let milliseconds = timeout.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+        // A zero timeout is a non-blocking readiness check: poll still lets
+        // us read toplevel events that arrived since the last roundtrip.
+        let milliseconds = timeout.as_millis().min(i32::MAX as u128) as libc::c_int;
         // SAFETY: `descriptor` is one initialized pollfd for the duration of the call.
         let ready = unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
         if ready < 0 {

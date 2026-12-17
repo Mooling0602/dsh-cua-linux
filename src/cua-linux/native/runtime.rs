@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 pub type Failure = (&'static str, &'static str);
 pub type Result<T> = std::result::Result<T, Failure>;
+// Leave the launch loop and its process-group cleanup time to return a
+// specific launch failure before the request itself is interrupted.
+const LAUNCH_REQUEST_GRACE_MS: u64 = 2_000;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -75,7 +78,11 @@ fn read(
         active = Some((id.to_owned(), cancelled.clone()));
         let ms = match frame["method"].as_str() {
             Some("screenshot") => config.capture_ms,
-            Some("launchApp") => config.ax_ms.min(25_000),
+            Some("launchApp") => {
+                u64::try_from(dsh_cua_linux_driver::launch::LAUNCH_DEADLINE.as_millis())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(LAUNCH_REQUEST_GRACE_MS)
+            }
             _ => config.ax_ms,
         };
         let deadline = Instant::now()
@@ -169,6 +176,46 @@ mod tests {
         BufReader::new(&host).read_line(&mut response).unwrap();
         let value: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(value["error"]["code"], "NATIVE_CANCELLED");
+        drop(host);
+        thread.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn launch_request_survives_the_accessibility_timeout() {
+        let (mut host, worker) = UnixStream::pair().unwrap();
+        host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let thread = std::thread::spawn(move || {
+            let config = Limits {
+                limit: 4096,
+                ax_ms: 20,
+                capture_ms: 5000,
+            };
+            run(
+                BufReader::new(worker.try_clone().unwrap()),
+                worker,
+                config,
+                Arc::default(),
+                |request| {
+                    let Some(request) = request else {
+                        return Ok(Value::Null);
+                    };
+                    let start = Instant::now();
+                    while start.elapsed() < Duration::from_millis(80) {
+                        request.check()?;
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Ok(serde_json::json!({"handle": "launched"}))
+                },
+            )
+        });
+        host.write_all(b"{\"id\":\"launch\",\"method\":\"launchApp\",\"params\":{}}\n")
+            .unwrap();
+        let mut response = String::new();
+        BufReader::new(&host).read_line(&mut response).unwrap();
+        let value: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(value["id"], "launch");
+        assert_eq!(value["result"]["handle"], "launched", "{value}");
+        assert!(value.get("error").is_none(), "{value}");
         drop(host);
         thread.join().unwrap().unwrap();
     }

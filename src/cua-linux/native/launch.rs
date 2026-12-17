@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub type Registry = Worlds<Bus, Snapshot, Frame>;
+pub const LAUNCH_DEADLINE: Duration = Duration::from_secs(25);
 const ACCESS: Failure = ("APP_ACCESS_REQUIRED", "Select the application first");
 const MISSING: Failure = (
     "APP_NOT_FOUND",
@@ -288,7 +289,7 @@ fn launch_current(
                         }
                     }
                 }
-                if start.elapsed() >= Duration::from_secs(25) {
+                if start.elapsed() >= LAUNCH_DEADLINE {
                     return Err(LAUNCH_TIMEOUT);
                 }
                 if matches!(child.try_wait(), Ok(Some(_))) && !group_exists(leader) {
@@ -359,7 +360,7 @@ pub fn launch(
         let start = Instant::now();
         loop {
             check()?;
-            if start.elapsed() >= Duration::from_secs(25) {
+            if start.elapsed() >= LAUNCH_DEADLINE {
                 return Err(MISSING);
             }
             let rows = running(worlds, session, check)?
