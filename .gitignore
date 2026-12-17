@@ -1,6 +1,6 @@
-__pycache__/
-*.pyc
-*.egg-info/
-build/
-dist/
-.pytest_cache/
+/target/
+/src/cua-linux/target/
+/node_modules/
+/dist/
+/src/cua-linux/dist/
+/.verify-provider*/

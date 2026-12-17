@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Linux 自动电脑操作后端",
+    "description": "为自动电脑操作服务提供 Linux 原生应用与窗口对象。"
+  },
+  "settings": {
+    "saveScreenCaptureAuthorization": {
+      "title": "保存屏幕捕获授权",
+      "description": "允许 DeepSeek Harness 为智能体复用屏幕捕获的认证令牌，并允许智能体后续执行视觉操作时无需再次请求读取屏幕内容。"
+    }
+  }
+}

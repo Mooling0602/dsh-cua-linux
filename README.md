@@ -2,22 +2,29 @@
 
 English · [简体中文](README.zh.md)
 
-`dsh-cua-linux` adds Linux support for Computer Use in DeepSeek Harness Desktop. You can ask an agent to inspect an open application or start one on a separate virtual screen.
+`dsh-cua-linux` lets a DeepSeek Harness Desktop agent work with Linux applications on your **Current Desktop** or a separate **Virtual Screen**.
 
-## Installation
+## Getting started
 
-Use a Desktop build that includes this backend. The packaging project is moving. A link to the project and installation commands will appear here after the move.
+Use a Desktop build that includes this backend. This repository is not a standalone plugin for the official Desktop app. Distribution packaging is in transition; there is no installation command for the current source tree.
 
-This repository is for packagers. You cannot install it as a standalone plugin in the official Desktop app.
+1. In Desktop, open **Plugins → Built-in plugin settings** and enable **Computer use**.
+2. Name the application, the screen and the stopping point. For a read-only first task, try: “Look at the text editor already open on my Current Desktop. Tell me the document title without changing anything.”
+3. Review the application before approving access. If a screen picker appears, choose what to share yourself. Leave system input off unless the task needs your mouse or keyboard. It can move your pointer or send keys to the focused window.
 
-## Usage
+## Working without interrupting your desktop
 
-1. Open Desktop, go to **Plugins → Built-in plugin settings**, and enable **Computer use**.
-2. Tell the agent which application and screen to use and when to stop. For example: “Look at the text editor already open on my desktop. Tell me the document title without changing anything.”
-3. Review the application and requested access when prompted. Only enable requests for system input in the Computer use settings if the agent needs your mouse or keyboard. It may move your pointer or type into the focused window.
+Choose an application that is not already running. For example: “Open the calculator on the Virtual Screen, calculate 37 × 24, tell me the result, then quit the calculator.”
 
-To keep working without interruption, choose an application that is not running. For example: “Open the calculator on the virtual screen, calculate 37 × 24 and tell me the result.” The virtual screen has its own pointer and keyboard, but applications can still access your files and settings.
+The Virtual Screen has its own pointer and keyboard, but applications still have access to your files, settings and credentials. To close it without ending the conversation, ask the agent to quit the applications it opened there. Once those processes exit and no windows remain, the preview and Virtual Screen close automatically. Waiting between commands does not close a running app.
 
-To release the virtual screen without ending the session, ask the agent to quit the applications it opened there. The preview and private screen close automatically once those processes have exited and no windows remain. Pausing between commands does not close an open application.
+## Documentation
 
-See [CONTEXT.md](CONTEXT.md) for packaging and maintenance notes.
+| I want to… | Read |
+| --- | --- |
+| Choose an interaction, configure permissions or call the tools | [Linux provider reference](src/cua-linux/README.md) |
+| Build from source, trace a request or run offline checks | [Developer guide](DEVELOP.md) |
+| Integrate the provider into a Desktop distribution | [Packaging and compatibility](docs/compatibility.md) |
+| Find test evidence, run private fixtures or plan graphical acceptance | [Test guide](tests/fixtures/README.md) |
+| Understand proposed desktop support and unresolved design decisions | [Desktop roadmap](docs/roadmap.md) |
+| Load project context or check repository rules | [Project snapshot](CONTEXT.md) · [Agent instructions](AGENTS.md) |

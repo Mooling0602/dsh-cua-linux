@@ -1,1 +1,0 @@
-"""Single-window capture backends."""

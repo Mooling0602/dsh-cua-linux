@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Linux computer use backend",
+    "description": "Provides native Linux application and window objects to the computer use service."
+  },
+  "settings": {
+    "saveScreenCaptureAuthorization": {
+      "title": "Save screen capture authorization",
+      "description": "Allow DeepSeek Harness to reuse screen-capture authentication tokens for agents and let agents perform later visual operations without asking for permission to read screen content again."
+    }
+  }
+}

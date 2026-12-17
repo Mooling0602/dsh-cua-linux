@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write src/cua-linux/README.md
+/:
+  en: 3268d8188fda2623
+  zh: 42f69821d73724fe
+/mooling0602-dsh-cua-linux:
+  en: 883c3b3091d0a9e8
+  zh: bcbde3ceadf0aced
+/mooling0602-dsh-cua-linux/choose-an-interaction:
+  en: 8eda58a0be8fe470
+  zh: 5debd87e118df82a
+/mooling0602-dsh-cua-linux/configuration:
+  en: d94e4f77fd451416
+  zh: b9159968aeddff45
+/mooling0602-dsh-cua-linux/discovery-consent-and-launch:
+  en: 98fe6c3b6b0f6017
+  zh: 003202d4985d35cf
+/mooling0602-dsh-cua-linux/discovery-consent-and-launch/switching-interactions:
+  en: a813f083987fa261
+  zh: 7f013c0c0c1fb7c3
+/mooling0602-dsh-cua-linux/windows-and-accessible-actions:
+  en: fe2fe633b31ece53
+  zh: c5db28ad1b4dbe4d
+/mooling0602-dsh-cua-linux/screenshots-and-coordinates:
+  en: 914249f9a5d5456d
+  zh: f0ccaae0f47c196e
+/mooling0602-dsh-cua-linux/screenshots-and-coordinates/portal-authorization:
+  en: 1addb87f7f687eb5
+  zh: 5f2d603d4cc2ea64
+/mooling0602-dsh-cua-linux/keyboard-and-pointer-input:
+  en: d3121c8509a0eaaa
+  zh: 8aaf276f716d6c2a
+/mooling0602-dsh-cua-linux/keyboard-and-pointer-input/visual-feedback:
+  en: e80ab2c4c873c9a3
+  zh: ce0567cbc6931e05
+/mooling0602-dsh-cua-linux/model-experience:
+  en: fe30ab46d41d51ac
+  zh: c9357f1b619acb04
