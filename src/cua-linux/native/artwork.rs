@@ -89,11 +89,11 @@ pub struct Metadata {
     pub icon: String,
 }
 
-pub fn metadata(app_id: &str, exe: &Path) -> Metadata {
+fn metadata_in(app_id: &str, exe: &Path, dirs: &[PathBuf]) -> Metadata {
     let lang = locale();
     let short = lang.split('_').next().unwrap_or_default();
     let mut fallback = None;
-    for share in shares(exe) {
+    for share in dirs {
         let mut files: Vec<_> = fs::read_dir(share.join("applications"))
             .into_iter()
             .flatten()
@@ -147,6 +147,10 @@ pub fn metadata(app_id: &str, exe: &Path) -> Metadata {
         }
     }
     fallback.unwrap_or_default()
+}
+
+pub fn metadata(app_id: &str, exe: &Path) -> Metadata {
+    metadata_in(app_id, exe, &shares(exe))
 }
 
 fn safe(name: &str) -> bool {
@@ -232,28 +236,13 @@ fn load(path: &Path) -> Option<String> {
     }
 }
 
-pub fn icon(path: &Path) -> Option<String> {
-    if !path.is_absolute() || executable(path.to_str()?).is_none() {
-        return None;
-    }
-    let raw = unwrapped(path.file_name()?.to_str()?);
-    let base = raw
-        .strip_suffix("-stable")
-        .or_else(|| raw.strip_suffix("-bin"))
-        .unwrap_or(raw);
-    let info = metadata("", path);
-    let preferred = [".svg", ".png", ".xpm"]
-        .iter()
-        .find_map(|suffix| info.icon.strip_suffix(suffix))
-        .unwrap_or(&info.icon);
-    let mut names = vec![preferred, base, raw];
-    if base == "chrome" || base == "chromium" {
-        names.extend(["google-chrome", "chromium", "chromium-browser"]);
-    }
-    let dirs = shares(path);
+fn load_icon_names(names: impl IntoIterator<Item = String>, dirs: &[PathBuf]) -> Option<String> {
     let mut seen = std::collections::HashSet::new();
-    for name in names.into_iter().filter(|s| safe(s) && seen.insert(*s)) {
-        for dir in &dirs {
+    for name in names
+        .into_iter()
+        .filter(|name| safe(name) && seen.insert(name.clone()))
+    {
+        for dir in dirs {
             let root = dir.join("icons/hicolor");
             for size in [64, 48, 96, 128, 32, 256, 512, 24, 16] {
                 if let Some(icon) = load(&root.join(format!("{size}x{size}/apps/{name}.png"))) {
@@ -267,6 +256,17 @@ pub fn icon(path: &Path) -> Option<String> {
             }
         }
     }
+    None
+}
+
+fn preferred_icon_name(icon: &str) -> &str {
+    [".svg", ".png", ".xpm"]
+        .iter()
+        .find_map(|suffix| icon.strip_suffix(suffix))
+        .unwrap_or(icon)
+}
+
+fn generic_icon() -> String {
     let fallback = RgbaImage::from_fn(64, 64, |x, y| {
         Rgba(match (x, y) {
             (8..=55, 20..=51) => [226, 232, 240, 255],
@@ -275,12 +275,91 @@ pub fn icon(path: &Path) -> Option<String> {
             _ => [0; 4],
         })
     });
-    encode(fallback.into())
+    encode(fallback.into()).expect("64px generic PNG always encodes")
+}
+
+pub fn icon(path: &Path) -> Option<String> {
+    if !path.is_absolute() || executable(path.to_str()?).is_none() {
+        return None;
+    }
+    let raw = unwrapped(path.file_name()?.to_str()?);
+    let base = raw
+        .strip_suffix("-stable")
+        .or_else(|| raw.strip_suffix("-bin"))
+        .unwrap_or(raw);
+    let info = metadata("", path);
+    let preferred = preferred_icon_name(&info.icon);
+    let mut names = vec![preferred.to_owned(), base.to_owned(), raw.to_owned()];
+    if base == "chrome" || base == "chromium" {
+        names.extend(["google-chrome", "chromium", "chromium-browser"].map(str::to_owned));
+    }
+    let dirs = shares(path);
+    load_icon_names(names, &dirs).or_else(|| Some(generic_icon()))
+}
+
+/// Presentation artwork for a Current Desktop visual locator. `app_id` is
+/// only matched against desktop-entry id or StartupWMClass, never treated as
+/// process identity or application authorization.
+fn visual_icon_from(app_id: &str, dirs: &[PathBuf]) -> String {
+    let id = app_id.trim();
+    if !id.is_empty() {
+        let info = metadata_in(id, Path::new(""), dirs);
+        let preferred = preferred_icon_name(&info.icon).to_owned();
+        let names = [preferred, id.to_owned()];
+        if let Some(icon) = load_icon_names(names, dirs) {
+            return icon;
+        }
+    }
+    generic_icon()
+}
+
+pub fn visual_icon(app_id: &str) -> String {
+    visual_icon_from(app_id, &shares(Path::new("")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn temp_dir() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "dsh-cua-artwork-test-{}",
+            crate::world::nonce().unwrap()
+        ))
+    }
+
+    #[test]
+    fn visual_icon_resolves_desktop_icon_without_a_process_path() {
+        let root = temp_dir();
+        fs::create_dir_all(root.join("applications")).unwrap();
+        fs::create_dir_all(root.join("icons/hicolor/64x64/apps")).unwrap();
+        fs::write(
+            root.join("applications/org.example.Painter.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Painter\nExec=painter\nIcon=org.example.Painter\n",
+        )
+        .unwrap();
+        let mut png_bytes = Cursor::new(Vec::new());
+        let mut fixture = RgbaImage::new(64, 64);
+        fixture.put_pixel(0, 0, Rgba([12, 34, 56, 255]));
+        fixture.write_to(&mut png_bytes, ImageFormat::Png).unwrap();
+        fs::write(
+            root.join("icons/hicolor/64x64/apps/org.example.Painter.png"),
+            png_bytes.into_inner(),
+        )
+        .unwrap();
+        let icon = visual_icon_from("org.example.Painter", std::slice::from_ref(&root));
+        assert_ne!(icon, generic_icon());
+        assert!(icon.starts_with("data:image/png;base64,"));
+        assert_eq!(
+            visual_icon_from("unknown-app", std::slice::from_ref(&root)),
+            generic_icon()
+        );
+        assert_eq!(
+            visual_icon_from("", std::slice::from_ref(&root)),
+            generic_icon()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn wrapper_matches_only_own_package() {
         let target = Path::new("/nix/store/aaa-editor/bin/.editor-wrapped");

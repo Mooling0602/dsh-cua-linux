@@ -158,12 +158,6 @@ impl<B, S, F> World<B, S, F> {
         verified_id: &str,
         interaction: Interaction,
     ) -> io::Result<String> {
-        if matches!(target, Target::Pending { .. }) && self.id != WorldId::VirtualScreen {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "launch requires Virtual Screen",
-            ));
-        }
         let authorization = digest(&["linux-cua", self.id.key(), verified_id]);
         let handle = format!("{}:{}:{}", self.id.key(), self.generation, nonce()?);
         self.apps.insert(

@@ -94,6 +94,16 @@ pub fn window_id(authorization: &str, epoch: u64) -> String {
 #[derive(Default)]
 pub struct Display {
     session: Option<OutputSession>,
+    persist: bool,
+}
+
+impl Display {
+    pub fn new(persist: bool) -> Self {
+        Self {
+            session: None,
+            persist,
+        }
+    }
 }
 
 fn bounds(display: &Display) -> Value {
@@ -187,7 +197,7 @@ fn operation(
             let mut session = display.session.take();
             let outcome = (|| -> Result<(Value, OutputInfo), Failure> {
                 if session.is_none() {
-                    session = Some(OutputSession::open(check)?);
+                    session = Some(OutputSession::open(display.persist, check)?);
                 }
                 let active = session.as_ref().ok_or(capture::FAILED)?;
                 let bytes = active.capture(limit, check)?;

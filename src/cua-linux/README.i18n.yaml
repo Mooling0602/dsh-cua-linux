@@ -15,23 +15,23 @@
   en: 7d28eafe89ebefe6
   zh: 690c1a40f9fd1a16
 /mooling0602-dsh-cua-linux/setup-and-configuration:
-  en: 59d7459ddebb7592
-  zh: 2d7ab7eac5532281
+  en: ef8d9e351ca6ec4e
+  zh: 5aaf321916facb64
 /mooling0602-dsh-cua-linux/interface-semantics:
   en: 13ff5154e3ed57cf
   zh: b6a976028b104068
 /mooling0602-dsh-cua-linux/interface-semantics/application-discovery:
-  en: 478f082bbb756277
-  zh: 40330fde22f68472
+  en: 809f65fd35efd0aa
+  zh: 9c9c14bec3f10ce7
 /mooling0602-dsh-cua-linux/interface-semantics/environments-and-interactions:
-  en: 1ebce41bd92c77e4
-  zh: 7892bf2f77eae69d
+  en: 704084734b3cff8c
+  zh: 51bb1eb82ae9ac7b
 /mooling0602-dsh-cua-linux/interface-semantics/application-and-window-operations:
-  en: 2a14b5e6cfb5b442
-  zh: 757f5d8326738581
+  en: d8b037c6ea15e7a2
+  zh: ea5462fb310b4d63
 /mooling0602-dsh-cua-linux/interface-semantics/screenshots-and-coordinates:
-  en: 32b18ed0921a96c9
-  zh: f3b87d83b57abba5
+  en: 02e724b23961c0f6
+  zh: a3c2de80de35b58e
 /mooling0602-dsh-cua-linux/permission-model:
   en: 77fb382508ea0025
   zh: 9e5ea7264211564d
@@ -42,35 +42,35 @@
   en: 95217a56bca041d1
   zh: 14de311f3b60aec1
 /mooling0602-dsh-cua-linux/permission-model/system-prerequisites:
-  en: 2723ef14eac5fe38
-  zh: 4b19b21575d03a4f
+  en: a216b442aa2795c4
+  zh: 978310a107b8b779
 /mooling0602-dsh-cua-linux/interaction-rules:
-  en: 0fce7c8bfdb40679
-  zh: afa2fe32f3d4166c
+  en: 0c56950d8b702344
+  zh: baf14aa7b580738a
 /mooling0602-dsh-cua-linux/implementation-overview:
   en: 29efbf538270aada
   zh: 606bdd603e957f14
 /mooling0602-dsh-cua-linux/implementation-overview/typescript-seam:
-  en: 030985f59c5ebfd0
+  en: b47825d182a0d537
   zh: a48ca47ee28baba7
 /mooling0602-dsh-cua-linux/implementation-overview/native-driver:
-  en: 3ffcbd36e4e1ab82
-  zh: 1f9221ca67326bd2
+  en: 664793ac4da5c4a9
+  zh: 3311b6fdce9a7080
 /mooling0602-dsh-cua-linux/model-experience:
   en: e7d118aa4c23df23
   zh: a311da3843709f90
 /mooling0602-dsh-cua-linux/model-experience/what-the-model-sees:
-  en: 808d843076479eb8
-  zh: fef0d44b50ea3931
+  en: 58e82a992eca456b
+  zh: c9cfabdac8fa49c8
 /mooling0602-dsh-cua-linux/model-experience/token-effect:
-  en: 32d916be279e88cc
-  zh: a7ff7c5889c8f9f7
+  en: 101ef02ab47d9f44
+  zh: b30fd6e59c874a9a
 /mooling0602-dsh-cua-linux/model-experience/kv-cache-effect:
   en: 1a6c28e5feae154a
   zh: 242e33d863377d58
 /mooling0602-dsh-cua-linux/known-limitations-and-deferred-work:
-  en: 57c2a6bad9996081
-  zh: 0368bd7e13e22c50
+  en: b6317a587af9fcd5
+  zh: 5135f5512b2b14e2
 /mooling0602-dsh-cua-linux/known-limitations-and-deferred-work/dev-note:
   en: 8334e64115e6c25c
   zh: d5c7ab63f814ac57

@@ -27,6 +27,8 @@ struct Config {
     screenshot_timeout_ms: u64,
     indicator: bool,
     preview: bool,
+    #[serde(default)]
+    save_screen_capture_authorization: bool,
     virtual_screen: VirtualScreen,
 }
 
@@ -112,7 +114,6 @@ fn main() -> io::Result<()> {
     use dsh_cua_linux_driver::{apps, launch, session::Session, world::Worlds};
     let mut screen: Option<Session> = None;
     use dsh_cua_linux_driver::{current_visual, tree, visual};
-    let mut display = current_visual::Display::default();
     let mut worlds = Worlds::<
         dsh_cua_linux_driver::atspi::Bus,
         tree::Snapshot,
@@ -128,6 +129,10 @@ fn main() -> io::Result<()> {
     }
     let mut input = BufReader::new(io::stdin());
     let config = Config::read(&mut input)?;
+    if !config.save_screen_capture_authorization {
+        let _ = dsh_cua_linux_driver::portal::forget_saved_restore_token();
+    }
+    let mut display = current_visual::Display::new(config.save_screen_capture_authorization);
     let limit = config.max_response_bytes;
     let mut ui = dsh_cua_linux_driver::ui::events::Ui::new(config.indicator, config.preview);
     let stop = Arc::new(AtomicBool::new(false));
@@ -406,13 +411,13 @@ mod tests {
     fn hello_is_bounded_and_keeps_the_first_request() {
         let hello = json!({"type":"hello","protocol":1,"config":{
             "axTimeoutMs":500,"maxResponseBytes":4096,"screenshotTimeoutMs":1000,
-            "indicator":false,"preview":true,
+            "indicator":false,"preview":true,"saveScreenCaptureAuthorization":true,
             "virtualScreen":{"width":800,"height":600}
         }});
         let bytes = format!("{hello}\nrequest\n");
         let mut input = bytes.as_bytes();
         let config = Config::read(&mut input).unwrap();
-        assert!(!config.indicator && config.preview);
+        assert!(!config.indicator && config.preview && config.save_screen_capture_authorization);
         assert_eq!(input, b"request\n");
         assert!(Config::read(&mut hello.to_string().as_bytes()).is_err());
         assert!(Config::read(&mut format!("{}{hello}\n", " ".repeat(8192)).as_bytes()).is_err());

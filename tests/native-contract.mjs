@@ -96,8 +96,18 @@ async function pendingContract(home) {
     }],
     ['getApp', getApp('fixture-editor.desktop', 'virtual', 'visual'), app => assert.notEqual(app.appHandle, handle)],
     ['getApp', { selector: 'fixture-editor' }, 'INVALID_ARGUMENT'],
-    ['getApp', getApp('fixture-editor', 'current', 'at-spi'), 'UNSUPPORTED_MODE'],
-    ['getApp', getApp('fixture-editor', 'current', 'visual'), 'UNSUPPORTED_MODE'],
+    ['getApp', getApp('fixture-editor', 'current', 'at-spi'), app => {
+      assert.equal(app.running, false)
+      assert.ok(app.appHandle)
+      assert.notEqual(app.appHandle, handle)
+      assert.equal(app.authorization.persistable, false)
+      assert.ok(app.applicationIcon?.startsWith('data:image/png;base64,'))
+    }],
+    ['getApp', getApp('fixture-editor', 'current', 'visual'), app => {
+      assert.equal(app.running, false)
+      assert.ok(app.appHandle)
+      assert.equal(app.authorization.persistable, false)
+    }],
   ], { HOME: home, XDG_DATA_HOME: home, XDG_DATA_DIRS: home })
   assert.ok(!existsSync(marker), 'discovery or selection launched an application')
   console.log('Offline native and pending contracts passed')

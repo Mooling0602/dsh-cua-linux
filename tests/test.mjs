@@ -25,11 +25,14 @@ assert.equal(defaults.screenshotTimeoutMs, 30_000)
 assert.equal(plugin.Config({ screenshotTimeoutMs: 7500 }).screenshotTimeoutMs, 7500)
 assert.equal(defaults.indicator, true)
 assert.equal(defaults.preview, true)
+assert.equal(defaults.saveScreenCaptureAuthorization, false)
+assert.equal(plugin.Config({ saveScreenCaptureAuthorization: true }).saveScreenCaptureAuthorization, true)
 assert.deepEqual(defaults.virtualScreen, { width: 1280, height: 720 })
 assert.deepEqual(Object.keys(plugin.Config.dict.virtualScreen.dict).sort(), ['height', 'width'])
 assert.deepEqual(plugin.Config({ virtualScreen: { height: 480 } }).virtualScreen,
   { width: 1280, height: 480 })
 for (const bad of [{ screenshotTimeoutMs: 0 }, { indicator: 'off' }, { preview: 0 },
+  { saveScreenCaptureAuthorization: 'yes' },
   ...[{ width: 0 }, { height: 16385 }, { width: 1.5 }].map(virtualScreen => ({ virtualScreen }))]) {
   assert.throws(() => plugin.Config(bad))
 }
@@ -53,9 +56,9 @@ const check = spawn(join(dir, 'bin/dsh-cua-atspi'), [], {
 const lines = createInterface({ input: check.stdout })[Symbol.asyncIterator]()
 const replies = []
 try {
-  const { indicator, preview, virtualScreen, axTimeoutMs, maxResponseBytes, screenshotTimeoutMs } = defaults
+  const { indicator, preview, saveScreenCaptureAuthorization, virtualScreen, axTimeoutMs, maxResponseBytes, screenshotTimeoutMs } = defaults
   check.stdin.write(JSON.stringify({ type: 'hello', protocol: 1, config: {
-    indicator, preview, virtualScreen, axTimeoutMs, maxResponseBytes, screenshotTimeoutMs,
+    indicator, preview, saveScreenCaptureAuthorization, virtualScreen, axTimeoutMs, maxResponseBytes, screenshotTimeoutMs,
   } }) + '\n')
   for (const [method, params] of input) {
     check.stdin.write(JSON.stringify({ id: method, method, params }) + '\n')

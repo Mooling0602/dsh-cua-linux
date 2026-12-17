@@ -123,8 +123,8 @@ export function installLinuxInterface(ctx: any): void {
       params.properties = { ...params.properties as RecordValue, ...optionProperties }
       params.required = [...new Set([...(params.required as string[]), 'mode', 'interaction'])]
       params.description = method === 'getApp'
-        ? 'Linux requires selector, mode and interaction. The driver selects only the named environment and never guesses or silently switches.'
-        : 'Linux requires appHandle, mode and interaction. Launch is supported only for an existing pending virtual application; already-running handles use getApp or setInteraction.'
+        ? 'Linux requires selector, mode and interaction. The driver selects only the named environment and never guesses or silently switches. An installed idle entry may be approved for launch in either environment.'
+        : 'Linux requires appHandle, mode and interaction. Launch is supported only for an existing pending application in the handle\'s environment, current or virtual; already-running handles use getApp or setInteraction.'
     }
     branches.push({
       type: 'object',
@@ -216,7 +216,7 @@ export function installLinuxInterface(ctx: any): void {
     }
     definition.parameters = linuxParameters(definition.parameters)
     if (typeof definition.description === 'string' && !definition.description.includes('setInteraction')) {
-      definition.description += ' Linux requires explicit mode and interaction on getApp and launchApp; strict live applications can use setInteraction, while Current Desktop visual locators require a fresh explicit getApp instead of in-place switching. Programs use app.setInteraction(interaction).'
+      definition.description += ' Linux requires explicit mode and interaction on getApp and launchApp; installed idle entries can be launched in the selected mode after consent, while strict live applications can use setInteraction. Current Desktop visual locators require a fresh explicit getApp instead of in-place switching. Programs use app.setInteraction(interaction).'
     }
     definition.execute = execute
     wrappedRaw.add(definition)

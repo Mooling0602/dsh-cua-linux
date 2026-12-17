@@ -10,7 +10,7 @@ import { CuaConfigFields } from '@deepseek-ai/dsh-cua/config'
 import { linuxGuidance } from './guidance.js'
 import { installLinuxInterface } from './linux-interface.js'
 import { createLinuxChannelFactory } from './native-runtime.js'
-import { registerLinuxAtspiSkill } from './skill.js'
+import { registerLinuxSkills } from './skill.js'
 
 type CuaContext = Parameters<typeof installCua>[0]
 
@@ -25,6 +25,7 @@ const virtualScreen = Schema.object({
 export interface Config extends CuaConfig {
   indicator: boolean
   preview: boolean
+  saveScreenCaptureAuthorization: boolean
   virtualScreen: ReturnType<typeof virtualScreen>
 }
 
@@ -34,6 +35,9 @@ export const Config = Schema.object({
   screenshotTimeoutMs: CuaConfigFields.screenshotTimeoutMs.default(30_000),
   indicator: Schema.boolean().default(true),
   preview: Schema.boolean().default(true),
+  saveScreenCaptureAuthorization: Schema.boolean()
+    .description('保存屏幕捕获授权')
+    .default(false),
   virtualScreen: virtualScreen.default({}),
 }) satisfies Schema<Record<string, unknown>, Config>
 
@@ -71,5 +75,5 @@ export function apply(ctx: CuaContext, config: Config): void {
     permissionParameters: (_method, permission) => ({ permission }),
   } satisfies CuaBackend)
   installLinuxInterface(ctx as any)
-  if (config.offerSkill) registerLinuxAtspiSkill(ctx)
+  if (config.offerSkill) registerLinuxSkills(ctx)
 }

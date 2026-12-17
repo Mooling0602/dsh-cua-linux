@@ -1,6 +1,7 @@
 /** Supplemental Linux skill for offering and performing user-authorized AT-SPI setup. */
 
 export const ATSPI_SETUP_SKILL_NAME = 'linux-at-spi-setup'
+export const LAUNCH_SKILL_NAME = 'linux-app-launch'
 
 /** Commands used by the skill, and by guidance only when skills are disabled. */
 export const ATSPI_SETUP_PROCEDURE = [
@@ -55,9 +56,56 @@ export const LINUX_ATSPI_SKILL = {
   content: CONTENT,
 } as const
 
-/** Register the Linux supplement under the provider's lifecycle. */
-export function registerLinuxAtspiSkill(ctx: any): void {
+const LAUNCH_DESCRIPTION = 'MUST read on Linux before launching an application through cua, or when cua cannot supply required startup options such as accessibility switches or environment variables. Explains consent-bound Current Desktop and Virtual Screen launches, when a user-authorized direct shell launch is appropriate, and how to rediscover the launched application.'
+
+const LAUNCH_CONTENT = [
+  '# Launching applications on Linux',
+  '',
+  'Read the shared `computer-use` skill first. This Linux companion settles how to start an application and how that fits the shared rule against using shell commands to control apps. It never replaces DSH application consent or system-input approval.',
+  '',
+  '## Prefer cua launch when it fits',
+  '',
+  'Discover installed entries with `cua.findApps(query)` and choose the returned opaque `id`; use `cua.listApps()` for running instances and Current Desktop visual locators. Choose `mode` and `interaction` explicitly. Do not infer them from a name or `isRunning`.',
+  '',
+  '- **Current Desktop (`mode: "current"`):** for a task-authorized launch of a stopped installed entry, `cua.getApp(selector, { mode: "current", interaction: "at-spi" })` asks for application consent. After approval, the driver starts the entry in the logged-in graphical session, waits for a new identity-verified AT-SPI application in that launch group and returns the running app. Use this when accessibility is available and the entry matches the desired executable.',
+  '- **Current Desktop visual (`mode: "current", interaction: "visual"`):** this weaker launch path starts the same kind of desktop entry after consent and returns a best-effort window locator once a fresh window appears. It does not prove which process owns the window or keep input inside that application. Prefer AT-SPI for dependable control. With the user\'s explicit choice, visual remains available when no accessibility route is usable.',
+  '- **Virtual Screen (`mode: "virtual"`):** selecting a stopped installed entry starts it in the isolated private display after consent. It shares files and settings, not its input devices. The returned handle becomes a verified private AT-SPI or visual target, depending on the explicitly chosen interaction.',
+  '',
+  'A pending handle belongs to the environment and interaction chosen at selection. `app.launch({ mode, interaction })` only transitions a handle that is still pending; it cannot create another instance from an already-running handle. In the normal rc.3 `getApp` flow, approved launch happens within that call and the returned app is already running, so inspect `getWindows()` rather than launching it again. Never switch modes automatically after a failure, denial, timeout or ambiguity.',
+  '',
+  'If approval is denied, stop that launch attempt. If launch fails, times out, appears ambiguous or no fresh target matches the requested interaction, report what was observed and ask before retrying. Do not blindly replay a launch whose side effects are uncertain.',
+  '',
+  '## When a direct shell launch is appropriate on Linux',
+  '',
+  'The shared rule prefers cua over scripts for starting applications. On Linux, a user-authorized direct shell launch is additionally allowed when cua cannot express or complete the launch the task needs, for example:',
+  '',
+  '- the application must be started with accessibility switches or environment variables, such as a Chromium/Electron `--force-renderer-accessibility` option or an app-specific accessibility bridge setting;',
+  '- required command-line arguments, environment variables, a working directory or a launcher are not representable by the installed desktop entry;',
+  '- no matching installed entry exists, or cua launch cannot map the approved launch to a new accessible or visual window.',
+  '',
+  'These are process-startup exceptions, not permission to control the GUI through shell utilities. Launch only the application the authorized task needs, using a deliberately chosen executable/command and arguments; do not build a shell command from untrusted text. Start long-lived GUI applications in the background with their normal graphical environment and redirected output so the command is not held open by the app.',
+  '',
+  'A direct shell launch returns no cua application handle and grants no CUA access. Never use it to bypass an explicit CUA denial, a revoked or denied application decision, Portal cancellation, or missing system-input approval. Never use shell-synthesized pointer/keyboard input, screenshots or window tools as a substitute for CUA interaction.',
+  '',
+  '## Rediscover before operating',
+  '',
+  'After a shell launch, let the application start, then rediscover it with `cua.listApps()` or `cua.findApps(query)` and request a fresh `cua.getApp` handle in the chosen environment and interaction. Application consent can still be denied. Do not assume a window title, pid or previously used handle belongs to the new process. If the app needed accessibility flags, verify that an accessible instance now appears; if not, report the remaining gap or offer the user-authorized AT-SPI setup skill when appropriate.',
+].join('\n')
+
+/** Second Linux companion to the shared computer-use skill: launch policy. */
+export const LINUX_APP_LAUNCH_SKILL = {
+  name: LAUNCH_SKILL_NAME,
+  description: LAUNCH_DESCRIPTION,
+  source: 'runtime',
+  provider: 'dsh-cua-linux',
+  content: LAUNCH_CONTENT,
+} as const
+
+/** Both Linux supplements share the provider's registration and disposal lifecycle. */
+export const LINUX_SKILLS = [LINUX_ATSPI_SKILL, LINUX_APP_LAUNCH_SKILL] as const
+
+export function registerLinuxSkills(ctx: any): void {
   ctx.inject(['skills'], (scope: any) => {
-    scope.skills.register(LINUX_ATSPI_SKILL)
+    for (const skill of LINUX_SKILLS) scope.skills.register(skill)
   })
 }

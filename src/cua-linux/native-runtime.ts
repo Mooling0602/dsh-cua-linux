@@ -7,6 +7,7 @@ export interface LinuxRuntimeConfig extends Pick<
 > {
   indicator: boolean
   preview: boolean
+  saveScreenCaptureAuthorization: boolean
   virtualScreen: { width: number; height: number }
 }
 
@@ -28,6 +29,7 @@ export function createLinuxChannelFactory(config: LinuxRuntimeConfig): CuaBacken
         screenshotTimeoutMs: Math.min(native.screenshotTimeoutMs, native.timeoutMs),
         indicator: config.indicator,
         preview: config.preview,
+        saveScreenCaptureAuthorization: config.saveScreenCaptureAuthorization,
         virtualScreen: { width, height },
       },
     })

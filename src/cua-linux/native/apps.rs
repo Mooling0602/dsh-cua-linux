@@ -113,6 +113,48 @@ fn image_key(path: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Best-effort presentation/routing aliases for a freshly launched desktop
+/// entry. They only match a new compositor window to the approved launch
+/// group and never establish process or application identity.
+pub fn launch_app_ids(entry: &str, argv0: &str) -> HashSet<String> {
+    let mut aliases = HashSet::new();
+    fn add_image(aliases: &mut HashSet<String>, value: &str) {
+        let Some(raw) = Path::new(value).file_name().and_then(|s| s.to_str()) else {
+            return;
+        };
+        let raw = raw.strip_prefix('.').unwrap_or(raw);
+        let base = raw
+            .strip_suffix("-wrapped")
+            .or_else(|| raw.strip_suffix("-bin"))
+            .or_else(|| raw.strip_suffix("-stable"))
+            .unwrap_or(raw);
+        for name in [raw, base] {
+            let key = identity_key(name);
+            if !key.is_empty() {
+                aliases.insert(key);
+            }
+        }
+    }
+    add_image(&mut aliases, argv0);
+    let id = entry.strip_suffix(".desktop").unwrap_or(entry);
+    let key = identity_key(id);
+    if !key.is_empty() {
+        aliases.insert(key);
+    }
+    if let Some(found) = entries().into_iter().find(|row| row.id == id) {
+        if let Some(class) = found.wm_class {
+            let key = identity_key(&class);
+            if !key.is_empty() {
+                aliases.insert(key);
+            }
+        }
+        if let Some(program) = found.argv.first() {
+            add_image(&mut aliases, program);
+        }
+    }
+    aliases
+}
+
 /// Names a Wayland compositor may publish as a window's `app_id` for this
 /// running accessibility application. Only the process image and matching
 /// desktop entries contribute; a window title never establishes ownership.
@@ -426,12 +468,13 @@ pub fn discover<S, F>(
             let (_, app) = world
                 .resolve(&handle)
                 .ok_or(("APP_ACCESS_REQUIRED", "Application expired"))?;
-            return Ok(selection(
+            return Ok(selection_with_icon(
                 &handle,
                 &name,
                 true,
                 &app.authorization,
                 Path::new(""),
+                Some(crate::artwork::visual_icon(&candidate.app_id)),
             ));
         }
         let current_match = atspi_running
@@ -453,13 +496,9 @@ pub fn discover<S, F>(
                 "No matching instance runs in the requested mode; select a target in the other mode explicitly",
             ));
         }
-        if installed.is_some() {
-            return Err((
-                "UNSUPPORTED_MODE",
-                "Launching applications in Current Desktop mode is unavailable; select a running current application or use virtual mode",
-            ));
+        if installed.is_none() {
+            return Err(("APP_NOT_FOUND", "Select an application by id"));
         }
-        return Err(("APP_NOT_FOUND", "Select an application by id"));
     }
     let mut groups: BTreeMap<(u8, String), Vec<&atspi::Running>> = BTreeMap::new();
     for row in atspi_running.iter().chain(running.iter()) {
@@ -525,15 +564,12 @@ pub fn discover<S, F>(
     let Some(e) = installed else {
         return Err(("APP_NOT_FOUND", "Select an application by id"));
     };
-    if mode == WorldId::CurrentDesktop {
-        return Err((
-            "UNSUPPORTED_MODE",
-            "Launching applications in Current Desktop mode is unavailable; select a running current application or use virtual mode",
-        ));
-    }
     let path = executable(&e.argv[0]).unwrap_or_else(|| PathBuf::from(&e.argv[0]));
     let id = digest(&["pending", &e.id, &e.argv.join("\0")]);
-    let world = &mut worlds.virtual_screen;
+    let world = match mode {
+        WorldId::CurrentDesktop => &mut worlds.current,
+        WorldId::VirtualScreen => &mut worlds.virtual_screen,
+    };
     let handle = world
         .select_as(
             Target::Pending {
@@ -686,7 +722,8 @@ pub fn set_interaction<S, F>(
     Ok(json!({"interaction":desired.key(),"changed":true}))
 }
 
-/// Configure a pending virtual launch with the explicitly requested preference.
+/// Configure a pending launch in the handle's environment with the explicitly
+/// requested interaction preference.
 pub fn configure_launch<S, F>(
     worlds: &mut Worlds<crate::atspi::Bus, S, F>,
     params: &Value,
@@ -701,17 +738,21 @@ pub fn configure_launch<S, F>(
         .as_str()
         .and_then(Interaction::parse)
         .ok_or(("INVALID_ARGUMENT", "interaction must be at-spi or visual"))?;
-    if mode == "current" {
-        return Err((
-            "UNSUPPORTED_MODE",
-            "Launching applications in Current Desktop mode is unavailable",
-        ));
-    }
-    if mode != "virtual" {
+    if mode != "current" && mode != "virtual" {
         return Err(("INVALID_ARGUMENT", "mode must be current or virtual"));
     }
-    debug_assert_eq!(WorldId::VirtualScreen.key(), "virtual");
     let owner = worlds.owner(handle).ok_or(access)?;
+    let expected = if mode == "current" {
+        WorldId::CurrentDesktop
+    } else {
+        WorldId::VirtualScreen
+    };
+    if owner.id() != expected {
+        return Err((
+            "APP_MODE_MISMATCH",
+            "The pending launch belongs to another environment; select it again with the desired mode",
+        ));
+    }
     let (_, app) = owner.resolve(handle).ok_or(access)?;
     if !matches!(app.target, Target::Pending { .. }) {
         return Err((
@@ -733,6 +774,26 @@ pub fn selection(handle: &str, name: &str, running: bool, id: &str, path: &Path)
         json!({"appHandle":handle,"name":name,"running":running,"authorization":authorization});
     if let Some(icon) = crate::artwork::icon(path) {
         result["applicationIcon"] = Value::String(icon);
+    }
+    result
+}
+
+pub fn selection_with_icon(
+    handle: &str,
+    name: &str,
+    running: bool,
+    id: &str,
+    path: &Path,
+    fallback_icon: Option<String>,
+) -> Value {
+    let mut result = selection(handle, name, running, id, path);
+    if !result
+        .as_object()
+        .is_some_and(|value| value.contains_key("applicationIcon"))
+    {
+        if let Some(icon) = fallback_icon {
+            result["applicationIcon"] = Value::String(icon);
+        }
     }
     result
 }
@@ -796,5 +857,25 @@ mod tests {
         );
         assert_eq!(selected["authorization"]["id"], id);
         assert_eq!(selected["authorization"]["persistable"], false);
+    }
+
+    #[test]
+    fn visual_locator_icon_is_presentation_only() {
+        let id = "c".repeat(64);
+        let artwork = "data:image/png;base64,AAAA";
+        let selected = selection_with_icon(
+            "real:0:locator",
+            "Painter",
+            true,
+            &id,
+            Path::new(""),
+            Some(artwork.into()),
+        );
+        assert_eq!(selected["applicationIcon"], artwork);
+        assert_eq!(selected["authorization"]["id"], id);
+        assert!(!selected["authorization"]
+            .as_object()
+            .unwrap()
+            .contains_key("executablePath"));
     }
 }

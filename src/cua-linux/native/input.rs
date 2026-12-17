@@ -439,7 +439,7 @@ fn route_internal(
         }
         WorldId::CurrentDesktop => {
             if matches!(app.target, Target::DesktopVisual { .. }) {
-                route_desktop_visual(frame, action, pointer_needed, p, current, check)
+                route_desktop_visual(frame, action, pointer_needed, p, current, hint, check)
             } else {
                 route_current(
                     bus,
@@ -467,28 +467,20 @@ fn route_desktop_visual(
     pointer_needed: bool,
     p: &Value,
     current: &mut Option<crate::uinput::Device>,
+    hint: &mut Option<PointerHint>,
     check: crate::capture::Check<'_>,
 ) -> Result<Value, Failure> {
     use crate::capture::{Frame, REQUIRED};
-    let pointer = if pointer_needed {
+    let (pointer, feedback) = if pointer_needed {
         let frame: &Frame = frame.as_ref().ok_or(REQUIRED)?;
-        let (x, y) = frame.point(
-            p,
-            crate::world::WorldId::CurrentDesktop,
-            &frame.placement,
-            &frame.bounds,
-        )?;
         let layout = crate::desktop::logical_bounds(check)?.ok_or((
             "UNSUPPORTED_OPERATION",
             "Cannot determine current desktop bounds for global pointer input",
         ))?;
-        let (x, y) = layout.fraction(x, y).ok_or((
-            "WINDOW_CHANGED",
-            "Pointer coordinate is outside the current output layout",
-        ))?;
-        Some(Pointer::Fraction(x, y))
+        let (pointer, feedback) = desktop_visual_pointer(frame, action, p, layout)?;
+        (Some(pointer), Some(feedback))
     } else {
-        None
+        (None, None)
     };
     check()?;
     if current.is_none() {
@@ -498,7 +490,42 @@ fn route_desktop_visual(
         "UNSUPPORTED_OPERATION",
         "Current Desktop input device unavailable",
     ))?;
-    execute(device, action, pointer, check)
+    let result = execute(device, action, pointer, check);
+    if result.is_ok() {
+        if let Some(feedback) = feedback {
+            *hint = Some(feedback);
+        }
+    }
+    result
+}
+
+fn desktop_visual_pointer(
+    frame: &crate::capture::Frame,
+    action: Action<'_>,
+    p: &Value,
+    layout: crate::desktop::Layout,
+) -> Result<(Pointer, PointerHint), Failure> {
+    let (x, y) = frame.point(
+        p,
+        crate::world::WorldId::CurrentDesktop,
+        &frame.placement,
+        &frame.bounds,
+    )?;
+    let (fx, fy) = layout.fraction(x, y).ok_or((
+        "WINDOW_CHANGED",
+        "Pointer coordinate is outside the current output layout",
+    ))?;
+    Ok((
+        Pointer::Fraction(fx, fy),
+        PointerHint {
+            x,
+            y,
+            action: match action {
+                Action::Click { .. } => "click",
+                _ => "move",
+            },
+        },
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -899,5 +926,77 @@ mod tests {
             Err(INVALID)
         );
         assert!(current.is_none());
+    }
+
+    #[test]
+    fn desktop_visual_feedback_uses_frame_coordinates_and_click_action() {
+        use crate::{
+            capture::{Frame, Placement},
+            desktop::Layout,
+            world::WorldId,
+        };
+        let placement = Placement {
+            id: "display".into(),
+            pid: 0,
+            title: "Selected display".into(),
+            app: "Editor".into(),
+            x: -100,
+            y: 20,
+            width: 400,
+            height: 300,
+            visible: true,
+            native: true,
+        };
+        let frame = Frame {
+            world: WorldId::CurrentDesktop,
+            window: "display".into(),
+            bounds: placement.bounds(),
+            placement,
+        };
+        let layout = Layout {
+            x: -100,
+            y: 20,
+            width: 400,
+            height: 300,
+        };
+        let p = json!({"windowId":"display","x":200.0,"y":150.0});
+        let (pointer, hint) = desktop_visual_pointer(
+            &frame,
+            Action::Click {
+                button: 272,
+                count: 1,
+                hold_ms: 20,
+            },
+            &p,
+            layout,
+        )
+        .unwrap();
+        assert_eq!(pointer, Pointer::Fraction(0.5, 0.5));
+        assert_eq!(
+            hint,
+            PointerHint {
+                x: 100.0,
+                y: 170.0,
+                action: "click",
+            }
+        );
+        let (_, move_hint) = desktop_visual_pointer(&frame, Action::Move, &p, layout).unwrap();
+        assert_eq!(move_hint.action, "move");
+        assert_eq!(
+            desktop_visual_pointer(
+                &frame,
+                Action::Move,
+                &p,
+                Layout {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100,
+                }
+            )
+            .unwrap_err()
+            .0,
+            "WINDOW_CHANGED"
+        );
     }
 }

@@ -30,7 +30,7 @@ let running = false
 let deniedLaunched = false
 let interaction = 'at-spi'
 let pendingOptions = null
-const identity = name => ({ id: 'a'.repeat(63) + ({ 'Fixture Editor': 'a', 'Stopped Editor': 'b', 'Denied Editor': 'c' })[name], name, executablePath: '/usr/bin/fixture-editor' })
+const identity = name => ({ id: 'a'.repeat(63) + ({ 'Fixture Editor': 'a', 'Stopped Editor': 'b', 'Denied Editor': 'c', 'Current Launcher': 'd' })[name], name, executablePath: '/usr/bin/fixture-editor' })
 const selectorRows = () => [
   { id: 'app-run', identity: 'identity-run', name: 'Fixture Editor', displayName: 'Fixture Editor', pid: 4242, isRunning: true },
 ]
@@ -60,12 +60,16 @@ createInterface({ input: process.stdin }).on('line', line => {
       if (params.query !== null && params.query !== undefined && params.query.trim() === '') {
         return process.stdout.write(JSON.stringify({ id, error: { code: 'INVALID_QUERY', message: 'Enter a non-blank application query' } }) + '\\n')
       }
-      return send(id, [...selectorRows(), { id: 'app-pending', identity: null, displayName: 'Stopped Editor (Virtual Screen)', isRunning: false }, { id: 'app-denied', identity: null, displayName: 'Denied Editor (Virtual Screen)', isRunning: false }])
+      return send(id, [...selectorRows(), { id: 'app-pending', identity: null, displayName: 'Stopped Editor (Virtual Screen)', isRunning: false }, { id: 'app-denied', identity: null, displayName: 'Denied Editor (Virtual Screen)', isRunning: false }, { id: 'app-current-pending', identity: null, displayName: 'Current Launcher (Current Desktop)', isRunning: false }])
     }
     case 'getApp': {
       const request = decodeSelector(params.selector)
       if (request.mode === 'current' && request.interaction === 'visual' && request.selector === currentVisualRow.id) {
-        return send(id, { appHandle: 'linux:visual-1', name: 'Clash Verge', running: true, authorization: { id: 'b'.repeat(64), name: 'Clash Verge', persistable: false } })
+        return send(id, { appHandle: 'linux:visual-1', name: 'Clash Verge', running: true, authorization: { id: 'b'.repeat(64), name: 'Clash Verge', persistable: false }, applicationIcon: icon })
+      }
+      if (request.mode === 'current' && request.selector === 'app-current-pending' && ['at-spi', 'visual'].includes(request.interaction)) {
+        pendingOptions = { ...request, handle: 'linux:current-pending-' + request.interaction }
+        return send(id, { appHandle: pendingOptions.handle, name: 'Current Launcher', running: false, authorization: { ...identity('Current Launcher'), persistable: false }, applicationIcon: icon })
       }
       if (request.mode !== 'virtual' || !['at-spi', 'visual'].includes(request.interaction)) return process.stdout.write(JSON.stringify({ id, error: { code: 'INVALID_ARGUMENT', message: 'getApp requires explicit mode and interaction' } }) + '\\n')
       if (request.selector === 'app-pending') { pendingOptions = { ...request, handle: 'linux:pending-1' }; return send(id, { appHandle: 'linux:pending-1', name: 'Stopped Editor', running: false, authorization: { ...identity('Stopped Editor'), persistable: false }, applicationIcon: icon }) }
@@ -73,11 +77,12 @@ createInterface({ input: process.stdin }).on('line', line => {
       return send(id, { appHandle: 'linux:run-1', name: 'Fixture Editor', running: true, authorization: { ...identity('Fixture Editor'), persistable: false }, applicationIcon: icon })
     }
     case 'launchApp': {
-      if (!pendingOptions) return process.stdout.write(JSON.stringify({ id, error: { code: 'UNSUPPORTED_OPERATION', message: 'launch requires explicit pending options' } }) + '\\n')
+      if (!pendingOptions || params.appHandle !== pendingOptions.handle) return process.stdout.write(JSON.stringify({ id, error: { code: 'UNSUPPORTED_OPERATION', message: 'launch requires explicit pending options' } }) + '\\n')
       if (params.appHandle === 'linux:denied-1') { deniedLaunched = true; return send(id, { appHandle: params.appHandle, name: 'Denied Editor', running: true }) }
+      const launched = { handle: pendingOptions.handle, name: pendingOptions.selector === 'app-current-pending' ? 'Current Launcher' : 'Stopped Editor' }
       running = true
       pendingOptions = null
-      return send(id, { appHandle: params.appHandle, name: 'Stopped Editor', running: true })
+      return send(id, { appHandle: launched.handle, name: launched.name, running: true })
     }
     case 'listWindows': return send(id, windows)
     case 'getState': {
@@ -155,16 +160,15 @@ try {
   assert.deepEqual(switchBranch.properties.params.required, ['appHandle', 'interaction'])
   assert.match(rawTool.description, /setInteraction|interaction/i)
 
-  const choices = ['Allow for this session', 'Allow for this session', 'Deny', 'Allow for this session', 'Allow for this session']
+  const choices = ['Allow for this session', 'Allow for this session', 'Deny', 'Allow for this session', 'Allow for this session', 'Allow for this session']
   let prompts = 0
   ctx.on('user-questions/request', async ({ questions }) => {
     assert.equal(questions.length, 1)
     const [{ id, options, intent }] = questions
     assert.equal(id, 'cua-app-access')
-    const choice = choices[prompts++]
+    const choice = choices[prompts++] ?? 'Allow for this session'
     assert(options.some(option => option.label === choice), 'Unexpected approval option')
-    // A Current Desktop visual locator has no executable path or icon.
-    if (choice === 'Allow for this session' && prompts - 1 !== 3) assert.equal(intent.subject.icon, icon)
+    if (choice === 'Allow for this session') assert.equal(intent.subject.icon, icon)
     return { answers: [{ id, selected: [choice] }] }
   })
 
@@ -205,7 +209,10 @@ try {
   const listedCurrentVisual = applications.find(row => row.id === 'app-current-visual')
   assert.equal(listedCurrentVisual.isRunning, true)
   assert.equal(listedCurrentVisual.identity, null)
-  await call('findApps', { query: 'Editor' }).then(rows => assert.equal(rows.length, 3))
+  await call('findApps', { query: 'Editor' }).then(rows => {
+    assert.equal(rows.length, 4)
+    assert.equal(rows.find(row => row.id === 'app-current-pending').isRunning, false)
+  })
   await call('findApps', { query: '   ' }, /INVALID_QUERY/)
 
   await call('getApp', { selector: 'app-run' }, /getApp params\.mode/)
@@ -230,6 +237,10 @@ try {
   assert.deepEqual(Object.keys(currentVisual).sort(), ['appHandle', 'name', 'running'])
   assert.equal(currentVisual.appHandle, 'linux:visual-1')
   assert.equal(currentVisual.running, true)
+  const currentLaunched = await call('getApp', { selector: 'app-current-pending', mode: 'current', interaction: 'at-spi' })
+  assert.equal(prompts, 5)
+  assert.equal(currentLaunched.running, true)
+  assert.equal(currentLaunched.appHandle, 'linux:current-pending-at-spi')
 
   const listed = await call('listWindows', { appHandle })
   assert.equal(listed[0].windowId, 'win-1')
@@ -278,7 +289,7 @@ try {
   const logRows = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   assert.equal(logRows.filter(row => row.hello).length, 1, 'The agent should own one private native connection')
   const launches = logRows.filter(row => row.method === 'launchApp')
-  assert.deepEqual(launches.map(row => row.params), [{ appHandle: 'linux:pending-1' }])
+  assert.deepEqual(launches.map(row => row.params), [{ appHandle: 'linux:pending-1' }, { appHandle: 'linux:current-pending-at-spi' }])
   assert.equal(launches.some(row => row.params.appHandle === 'linux:denied-1'), false, 'Refused selection launched a process')
   const last = method => logRows.filter(row => row.method === method).at(-1).params
   assert.equal(last('mouseMove').useSystemInput, true)
@@ -329,6 +340,10 @@ try {
     "if (!back.changed || back.interaction !== 'at-spi') fail('reverse interaction change failed')",
     "const windows = await app.getWindows()",
     "if (!Array.isArray(windows) || windows[0]?.windowId !== 'win-1') fail('original app methods did not survive wrapping')",
+    "let launchTarget = await cua.getApp('app-current-pending', { mode: 'current', interaction: 'visual' })",
+    "if (launchTarget.appHandle !== 'linux:current-pending-visual') fail('current visual program launch did not keep its approved handle')",
+    "const launchWindows = await launchTarget.getWindows()",
+    "if (!Array.isArray(launchWindows) || launchWindows.length === 0) fail('current program launch returned no operable handle')",
     "let invalid = ''",
     "try { await app.setInteraction('guess') } catch (error) { invalid = String(error) }",
     "if (!invalid.includes('interaction must be at-spi or visual')) fail('invalid interaction was not rejected')",

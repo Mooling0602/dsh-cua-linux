@@ -26,6 +26,6 @@ DSH Host 侧的插件层使用 TypeScript 编写并编译为 ESM JavaScript。�
 
 无需结束会话就能关闭虚拟屏。让智能体退出它在虚拟屏上打开的应用即可。应用进程退出且没有剩余窗口后，预览浮层和虚拟屏会自动关闭。两次操作之间的等待不会关闭仍在运行的应用。
 
-新调用必须明确指定操作环境和交互方式：在程序工具中写 `cua.getApp(selector, { mode: 'virtual', interaction: 'at-spi' })`，原始 `getApp` 也必须带 `mode` 和 `interaction`。缺少或非法选项会在应用授权和启动之前报错，不会猜测。对已有应用可用 `app.setInteraction('visual')` 或 `setInteraction` 原地切换交互偏好；它不启动新进程，成功切换后需重新取得窗口并重新观察。当前桌面暂时没有可用的视觉交互，已运行应用的额外实例启动也仍未支持。
+新调用必须明确指定操作环境和交互方式：在程序工具中写 `cua.getApp(selector, { mode: 'current', interaction: 'at-spi' })`，原始 `getApp` 也必须带 `mode` 和 `interaction`。缺少或非法选项会在应用授权和启动之前报错，不会猜测。取得应用授权后，未运行的安装项可按所选交互方式在当前桌面或虚拟屏启动。当前桌面视觉交互为尽力而为：按标题或 app ID 追踪窗口、捕获所选输出，并在另获授权后发送全局输入，但不证明应用归属。`app.setInteraction('visual')` 或 `setInteraction` 可原地切换已有严格应用的交互偏好，不启动新进程，成功切换后需重新取得窗口并重新观察；已运行应用的额外实例启动仍未支持。当 cua 无法提供所需启动参数或环境变量时，Linux 允许经适当授权直接由 shell 启动，但不会返回 cua 句柄，操作前仍须重新发现应用并取得新句柄。如果希望 Portal 屏幕捕获授权在之后新建的驱动连接中继续使用，可在提供方配置中启用**保存屏幕捕获授权**（`saveScreenCaptureAuthorization`）。
 
 打包和维护说明见 [CONTEXT.md（英文）](CONTEXT.md)，开发原则和兼容性计划见 [DEVELOP.md](DEVELOP.md)。
