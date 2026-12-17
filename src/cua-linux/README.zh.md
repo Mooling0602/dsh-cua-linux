@@ -52,7 +52,7 @@ config:
 | `preview` | `true` | 允许可选的虚拟屏预览进程及其普通顶层表面；显示失败不会取消私有会话。 |
 | `virtualScreen.width`、`virtualScreen.height` | `1280`、`720` | 私有输出的像素尺寸。每项为 1～16384 的整数，乘积不超过 40,000,000。 |
 
-[locale](locale/) 下导出的资源同时包含插件显示元数据，以及提供方负责的设置标题和说明。`en` 与 `zh` 都在 `settings.saveScreenCaptureAuthorization.title` 和 `settings.saveScreenCaptureAuthorization.description` 下提供对应文案，与官方插件 locale 的覆盖范围一致。这些文案描述本驱动的 Portal 恢复令牌行为，与设置实现一起维护；其他客户端语言使用英文资源。rc.3 打包版的权限页补丁负责在**偏好设置**中渲染该开关，并必须从插件导出的 locale 资源读取文案，而非在打包补丁中维护硬编码翻译；rc.3 共享 `ui-cua` 尚无提供方贡献偏好项的接口，因此开关组件本身暂未归属本包。
+[locale](locale/) 下导出的资源同时包含插件显示元数据，以及提供方负责的设置标题和说明。`en` 与 `zh` 都在 `settings.saveScreenCaptureAuthorization.title` 和 `settings.saveScreenCaptureAuthorization.description` 下提供对应文案，与官方插件 locale 的覆盖范围一致。这些文案向用户说明 DeepSeek Harness 可为智能体复用捕获认证令牌以执行后续视觉操作，与设置实现一起维护；其他客户端语言使用英文资源。rc.3 打包版的权限页补丁负责在**偏好设置**中渲染该开关，并必须从插件导出的 locale 资源读取文案，而非在打包补丁中维护硬编码翻译；rc.3 共享 `ui-cua` 尚无提供方贡献偏好项的接口，因此开关组件本身暂未归属本包。
 
 `agentPreset`、`offerSkill`、`approvalTimeoutMs`、操作期限、响应大小限制和截图尺寸设置等共享字段保持 `rc.3` 的语义。挂载了 skill 注册表时，`offerSkill` 注册共享 `computer-use` skill 以及本提供方补充的 `linux-at-spi-setup` 与 `linux-app-launch` skill；提供方卸载时这些都会撤回。设为 `offerSkill: false` 时均不注册，Linux 指引会保留内联的 AT-SPI 启用步骤和启动规范。`agentPreset: 'ptc'` 暴露 `cua_run_code`，其他预设或 `false` 决定原始 `cua` 工具的呈现方式。设置 `helperPath` 或其他共享字段不会给 Linux 环境和交互方式添加默认值，它们在选择应用时仍然必须显式给出。
 

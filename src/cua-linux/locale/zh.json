@@ -6,7 +6,7 @@
   "settings": {
     "saveScreenCaptureAuthorization": {
       "title": "保存屏幕捕获授权",
-      "description": "开启后，驱动会在私有状态文件中保存 Portal 返回的恢复令牌，并在后续新建连接时提交，以复用你选择的监视器。Portal 仍可能再次要求确认；关闭时会删除本地令牌。"
+      "description": "允许 DeepSeek Harness 为智能体复用屏幕捕获的认证令牌，并允许智能体后续执行视觉操作时无需再次请求读取屏幕内容。"
     }
   }
 }
