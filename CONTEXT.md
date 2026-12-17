@@ -2,7 +2,7 @@
 
 This is a downstream Computer Use provider for DeepSeek Harness (DSH) Desktop on x86_64 and aarch64 Linux. The provider source and metadata target DSH `0.3.0-rc.3`; the distribution Nix expressions and compatibility patches still describe the rc.2 build and must be migrated by the packaging project. Explicit `mode`/`interaction` selection and in-place interaction switching are implemented by this plugin layer, including both the raw `cua` tool and the `cua_run_code` object API; they do not require editing shared rc.3 files. Unmodified rc.3 still lacks the Linux permission model and shared per-call system input for `typeText`. See the [user guide](README.md) for everyday use and the [compatibility guide](docs/compatibility.md) for the older rc.2 patch checks. The current source additionally implements the deliberately coarse Current Desktop visual path: fresh title/app-ID window locators, one user-selected monitor ScreenCast session per driver connection, request-only activation, and separately gated global `uinput`; it does not claim verified application ownership, exact focus or app-confined input. The Virtual Screen visual and general AT-SPI paths remain strict.
 
-## Packaging contract（rc.2 historical, pending migration）
+## Packaging contract (rc.2 historical, pending migration)
 
 The repository source layout is now `src/cua-linux/` with multiple compiled TypeScript modules; [nix/cua-driver.nix](nix/cua-driver.nix), [nix/default.nix](nix/default.nix), [compat](compat) and [flake.nix](flake.nix) still refer to the old root Cargo/TS paths and rc.2 shared package. The packaging project must update them; the following rc.2 instructions are retained as historical context and do not currently build the migrated source. The default flake package builds the native driver, not Desktop. For the old rc.2 distribution, prepare a writable copy of `@deepseek-ai/dsh-cua` with its dependency links, run `node compat/apply.mjs /absolute/path/to/copy` once with Node 24, and give that same patched module to the built-in `ui-cua` plugin and the Linux provider. Separate copies will not share `CuaAccess`.
 
@@ -224,7 +224,7 @@ The current seam checks are [tests/seam.mjs](tests/seam.mjs), [tests/native-rc3.
 
 ## Packaged Host integration
 
-Prefer the [private desktop fixture](tests/fixtures/README.md#私有-headless-umbriel-回归). With Node 24 and a trusted plugin assembled against the rc.3 provider and Host, run:
+Prefer the [private desktop fixture](tests/fixtures/README.md#private-headless-umbriel-regression). With Node 24 and a trusted plugin assembled against the rc.3 provider and Host, run:
 
 ```sh
 DSH_CUA_TEST_PLUGIN=/absolute/plugin/directory cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test desktop_private -- --ignored --nocapture
