@@ -14,7 +14,7 @@ export interface LinuxRuntimeConfig extends Pick<
 /**
  * Build one private native connection per Agent or permission query. The
  * hello frame is an internal, versioned contract between this seam and the
- * Rust driver; subsequent frames use the shared rc.3 NativeClient protocol.
+ * Rust driver; subsequent frames use the shared NativeClient protocol.
  */
 export function createLinuxChannelFactory(config: LinuxRuntimeConfig): CuaBackend['createChannel'] {
   const { width, height } = config.virtualScreen

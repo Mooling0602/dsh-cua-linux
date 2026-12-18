@@ -69,7 +69,7 @@ fn dispatch(method: &str) -> Result<Value, (&'static str, &'static str)> {
             let mut status = permissions;
             status["platform"] = json!("linux");
             status["helper"] = json!({"name":"AT-SPI"});
-            // The Linux host extension historically read this field. rc.3
+            // The Linux host extension historically read this field. The Host
             // takes explicit system input from capabilities.systemInput at the
             // top level, so only this extension result retains the legacy key.
             status["systemInput"] = json!(false);
@@ -159,7 +159,7 @@ fn main() -> io::Result<()> {
             let params = &request.frame["params"];
             let mut pointer_hint: Option<dsh_cua_linux_driver::input::PointerHint> = None;
             // The Linux plugin carries explicit control options through an
-            // ordinary listActions request so rc.3 authorization still binds
+            // ordinary listActions request so Host authorization still binds
             // the application handle before the driver sees the instruction.
             let control = if method_name == "listActions" {
                 params["elementId"]

@@ -9,8 +9,14 @@ const dir = process.argv[2]
 const local = createRequire(join(dir, 'package.json'))
 const pkg = local('./package.json')
 const peer = '@deepseek-ai/dsh-cua'
-assert.equal(pkg.version, '0.3.0-rc.3')
+assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
 assert.equal(local(`${peer}/package.json`).version, pkg.dependencies[peer])
+for (const [name, version] of Object.entries(pkg.peerDependencies)) {
+  if (name.startsWith('@deepseek-ai/dsh-')) {
+    assert.equal(version, pkg.dependencies[peer], `${name}: Host version differs from the shared CUA dependency`)
+    assert.equal(local(`${name}/package.json`).version, version, `${name}: unexpected installed Host version`)
+  }
+}
 const plugin = await import(local.resolve(pkg.name))
 assert.equal(plugin.name, 'cua-linux')
 assert.equal(existsSync(join(dir, 'skills')), false)

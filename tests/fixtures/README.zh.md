@@ -11,7 +11,7 @@
 | Rust 单元测试 | JSONL 与 UTF-8 限制、句柄与授权隔离、歧义或过期目标、图像校验、焦点检查、输出映射、假设备上的按住与取消、主题选择和界面消息 | 实际合成器行为、硬件输入或应用响应 |
 | [native-contract.mjs](../native-contract.mjs) | 真实驱动的启动、请求 ID、结果上限、错误及 EOF。`--pending` 增加临时桌面条目、两种环境的显式选择、授权 ID、图标和检测意外启动的标记。 | 运行中的应用、真实授权或图形化启动 |
 | [test.mjs](../test.mjs) | 安装包导出、版本、两种语言的偏好项翻译、配置默认值、覆盖、非法值和驱动协议 | 设置页渲染 |
-| [seam.mjs](../seam.mjs) | 真实 rc.3 注册表、提供方初始化、技能注册与撤回 | 桌面权限 |
+| [seam.mjs](../seam.mjs) | 真实共享注册表、提供方初始化、技能注册与撤回 | 桌面权限 |
 | [native-rc3.mjs](../native-rc3.mjs) | 共享 `NativeClient` 与 Rust 驱动通信，调用 `getCapabilities` 和 `permissionStatus` 后释放资源 | 通过共享 Host 权限联合类型解析 Linux 状态 |
 | [host-rc3.mjs](../host-rc3.mjs) | 真实 Host 与受控 Node 对端：原始及程序模式校验、允许与拒绝、自动启动、图标传递、切换、常规方法、过期状态、动作、附件处理和系统输入标志 | 原生启动、真实焦点、实际捕获的像素或注入的事件 |
 
@@ -44,9 +44,9 @@ cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test de
 
 ### 可选的打包版 Host 集成
 
-需要 Node 24 和可信的[已组装 rc.3 包](../../docs/compatibility.zh.md#包内文件)。将 `DSH_CUA_TEST_PLUGIN` 设为该目录的绝对路径，重新运行上一条命令。不要指向单个驱动文件。夹具会向 [integration.mjs](../integration.mjs) 提供 PID 和私有环境；不要手工传入 `--private-focus`。
+需要 Node 24 和包含声明依赖的可信[已组装包](../../docs/compatibility.zh.md#包内文件)。夹具不会组装插件；当前 Nix 驱动和提供方构建定义仍引用旧源码布局。将 `DSH_CUA_TEST_PLUGIN` 设为另行组装的插件包绝对路径，重新运行上一条命令。不要指向单个驱动文件。夹具会向 [integration.mjs](../integration.mjs) 提供 PID 和私有环境；不要手工传入 `--private-focus`。
 
-脚本使用临时 DSH 状态和独立 Cordis 上下文，不使用用户配置。它在不同会话中分别拒绝和允许访问，始终禁用系统输入，检查没有 Portal 时无法截图，再激活 Alpha、拒绝过期快照和错误窗口、写入并读回无障碍控件，最后确认 Alpha 退出而 Beta 仍在运行。脚本针对 rc.3 应用授权决定编写，打包版 rc.3 验收尚未完成。
+脚本使用临时 DSH 状态和独立 Cordis 上下文，不使用用户配置。它在不同会话中分别拒绝和允许访问，始终禁用系统输入，检查没有 Portal 时无法截图，再激活 Alpha、拒绝过期快照和错误窗口、写入并读回无障碍控件，最后确认 Alpha 退出而 Beta 仍在运行。脚本使用应用授权决定，而不是共享的系统状态联合类型；尚未针对打包版 rc.4 桌面版重新运行，受控 Host 检查不能替代这项验收。
 
 ## Umbriel IPC 原型
 

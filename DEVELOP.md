@@ -8,7 +8,7 @@ This guide covers source builds and the path from a Host call to a native operat
 
 Run commands from the repository root. The sole provider package is [src/cua-linux](src/cua-linux/). Use a C linker, stable Rust with Cargo, rustfmt and Clippy, Node.js 24 and TypeScript 6.0.3. The migrated layout was checked with Rust 1.99.1 and Node.js 24.21.0; these are reference versions, not minimum versions.
 
-- Resolve the dependencies and Host peers in [package.json](src/cua-linux/package.json), including `@deepseek-ai/dsh-cua@0.3.0-rc.3` and `@deepseek-ai/schemastery@~3.20.1`, from the package or an ancestor. Provide Node types and a local TypeScript compiler for the npm commands below. There is no root npm project.
+- Resolve the dependencies and Host peers declared in [package.json](src/cua-linux/package.json) from the package or an ancestor. Provide Node types and a local TypeScript compiler for the npm commands below. There is no root npm project.
 - Use [Cargo.lock](src/cua-linux/Cargo.lock) next to the manifest. Cache its dependencies before working offline. The flake development shell supplies Node and the pinned compiler, not Rust or graphical test dependencies. With Nix, `nix run .#typescript --` can replace `npx --no-install tsc` below.
 
 ```sh
@@ -31,7 +31,7 @@ node tests/native-contract.mjs src/cua-linux/target/debug/dsh-cua-atspi --pendin
 npx --no-install tsc -p src/cua-linux/tsconfig.json --noEmit
 ```
 
-For the Host checks, set `PLUGIN_DIR` to an absolute, trusted [assembled package](docs/compatibility.md#package-contents) with its rc.3 dependencies. Rebuild it after changing the source. Do not pass a checkout or a bare executable.
+For the Host checks, set `PLUGIN_DIR` to an absolute, trusted [assembled package](docs/compatibility.md#package-contents) with the declared dependencies. Rebuild it after changing the source. Do not pass a checkout or a bare executable. The `rc3` test filenames are retained for continuity; the checks validate the versions declared in the package manifest.
 
 ```sh
 node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"
@@ -44,7 +44,7 @@ The [test guide](tests/fixtures/README.md) maps these checks to their evidence a
 
 ## Follow a request
 
-The baseline is [DSH `dsh-v0.3.0-rc.3` at `181d685`](https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use). As with the Swift and C# providers, the shared package owns the Host contract, not the native implementation. Compare against that revision, not a locally patched installation.
+The baseline is [DSH `dsh-v0.3.0-rc.4` at `22a53e1`](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use). The rc.4 release changes Bash behavior and package versions, not Computer Use source behavior relative to rc.3. As with the Swift and C# providers, the shared package owns the Host contract, not the native implementation. Compare against that revision, not a locally patched installation.
 
 ### Registration and guidance
 
@@ -52,7 +52,7 @@ The baseline is [DSH `dsh-v0.3.0-rc.3` at `181d685`](https://github.com/deepseek
 
 [guidance.ts](src/cua-linux/guidance.ts) combines upstream guidance with Linux-specific instructions for raw and standalone calls. [skill.ts](src/cua-linux/skill.ts) owns only the supplementary procedures. Keep their inline fallback in sync when skills are disabled; do not fork the shared `computer-use` skill. Advertise optional facilities such as `heldInputState`, `windowRead` or native `prepare` only after implementing their lifecycle and testing cancellation.
 
-### Linux options on rc.3
+### Linux options and the shared contract
 
 1. [linux-interface.ts](src/cua-linux/linux-interface.ts) retains the registered raw tool object, extends its schema and wraps execution. For programs it intercepts `tools.include` to reach the private `PtcToolRegistry` binding. [linux-bridge.ts](src/cua-linux/linux-bridge.ts) adds Linux methods to the program objects while retaining the normal App methods. The include wrapper is removed on disposal.
 2. The shared request parser rejects unknown fields. Internally, selection travels in a versioned `selector` envelope. Interaction changes and pending-launch configuration use tagged `listActions` requests in `elementId`. This keeps the shared `access.run` handle and revocation checks in the path. These envelopes are not public calls.

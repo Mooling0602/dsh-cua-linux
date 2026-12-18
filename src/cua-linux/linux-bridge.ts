@@ -1,6 +1,6 @@
 /**
  * Program-facing Linux object API. Runs inside the CUA program environment and
- * wraps the shipped rc.3 bridge without modifying its installed files.
+ * wraps the shipped bridge without modifying its installed files.
  */
 import { Buffer } from 'node:buffer'
 
@@ -48,7 +48,7 @@ function options(method: string, value: unknown): { mode: string; interaction: s
 }
 
 /**
- * Wrap the official rc.3 object facade with the Linux-specific explicit target
+ * Wrap the official object facade with the Linux-specific explicit target
  * options and the in-place interaction method.
  * @param originalCua - The `cua` object installed by the official bridge.
  * @returns An object preserving every original method and adding Linux options.

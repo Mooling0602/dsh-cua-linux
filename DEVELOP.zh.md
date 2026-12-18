@@ -8,7 +8,7 @@
 
 在仓库根目录运行命令。唯一的提供方包位于 [src/cua-linux](src/cua-linux/)。准备 C 链接器、带 Cargo、rustfmt 和 Clippy 的稳定版 Rust、Node.js 24 和 TypeScript 6.0.3。迁移后的布局使用 Rust 1.99.1 和 Node.js 24.21.0 验证过；这是参考版本，不是最低版本。
 
-- 确保能从包目录或其上级目录解析 [package.json](src/cua-linux/package.json) 中的依赖和 Host 对等依赖，包括 `@deepseek-ai/dsh-cua@0.3.0-rc.3` 和 `@deepseek-ai/schemastery@~3.20.1`。下方 npm 命令需要 Node 类型和本地 TypeScript 编译器。仓库根目录没有 npm 项目。
+- 确保能从包目录或其上级目录解析 [package.json](src/cua-linux/package.json) 中声明的依赖和 Host 对等依赖。下方 npm 命令需要 Node 类型和本地 TypeScript 编译器。仓库根目录没有 npm 项目。
 - 使用与清单同目录的 [Cargo.lock](src/cua-linux/Cargo.lock)，离线工作前先缓存依赖。flake 开发环境提供 Node 和锁定版本的编译器，不含 Rust 或图形测试依赖。使用 Nix 时可将下方的 `npx --no-install tsc` 替换为 `nix run .#typescript --`。
 
 ```sh
@@ -31,7 +31,7 @@ node tests/native-contract.mjs src/cua-linux/target/debug/dsh-cua-atspi --pendin
 npx --no-install tsc -p src/cua-linux/tsconfig.json --noEmit
 ```
 
-运行 Host 检查前，将 `PLUGIN_DIR` 设为可信的[已组装插件包](docs/compatibility.zh.md#包内文件)的绝对路径，并确保可以解析 rc.3 依赖。源码变更后需重新组装。不要传入仓库目录或单个可执行文件。
+运行 Host 检查前，将 `PLUGIN_DIR` 设为可信的[已组装插件包](docs/compatibility.zh.md#包内文件)的绝对路径，并确保可以解析声明的依赖。源码变更后需重新组装。不要传入仓库目录或单个可执行文件。带 `rc3` 的测试文件名为保持连续性而保留；检查以包清单声明的版本为准。
 
 ```sh
 node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"
@@ -44,7 +44,7 @@ node --expose-internals tests/host-rc3.mjs "${PLUGIN_DIR:?}"
 
 ## 追踪一次请求
 
-对照基线为 [DSH `dsh-v0.3.0-rc.3`，提交 `181d685`](https://github.com/deepseek-ai/deepseek-harness/tree/181d6850adc0aee018af2e4d66def7f42f23e3be/packages/computer-use)。与 Swift 和 C# 提供方一样，共享包负责 Host 契约，不负责原生实现。比对时使用该版本，而非本机打过补丁的安装包。
+对照基线为 [DSH `dsh-v0.3.0-rc.4`，提交 `22a53e1`](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use)。rc.4 相比 rc.3 修改了 Bash 行为和包版本，未修改自动电脑操作源码行为。与 Swift 和 C# 提供方一样，共享包负责 Host 契约，不负责原生实现。比对时使用该版本，而非本机打过补丁的安装包。
 
 ### 注册与指引
 
@@ -52,7 +52,7 @@ node --expose-internals tests/host-rc3.mjs "${PLUGIN_DIR:?}"
 
 [guidance.ts](src/cua-linux/guidance.ts) 将上游指引与原始调用和独立程序调用所需的 Linux 说明组合起来。[skill.ts](src/cua-linux/skill.ts) 只负责补充流程。关闭技能时使用的内联说明也要同步更新；不要复制共享的 `computer-use` 技能。只有实现完整生命周期并验证取消行为后，才可宣告 `heldInputState`、`windowRead` 或原生 `prepare` 等可选能力。
 
-### rc.3 如何传递 Linux 选项
+### Linux 选项与共享契约
 
 1. [linux-interface.ts](src/cua-linux/linux-interface.ts) 保留已注册的原始工具对象，扩展其参数结构并包装执行函数。程序模式下，它拦截 `tools.include` 以取得私有 `PtcToolRegistry` 绑定。[linux-bridge.ts](src/cua-linux/linux-bridge.ts) 为程序对象增加 Linux 方法，同时保留普通 App 方法。卸载时移除对 include 的包装。
 2. 共享请求解析器拒绝未知字段。内部实现通过版本化的 `selector` 信封传递选择参数，交互切换和待启动配置则通过 `elementId` 中带标记的 `listActions` 请求传递。这样仍会经过共享 `access.run` 的句柄与撤销检查。这些信封不是公开调用接口。

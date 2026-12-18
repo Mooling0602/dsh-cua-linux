@@ -1,4 +1,4 @@
-// Exercise the rc.3 Host, authorization flow, tool execution and attachment
+// Exercise the shared Host, authorization flow, tool execution and attachment
 // path against a controlled helper. The helper is only a protocol peer: native
 // Linux behavior is covered separately by tests/native-contract.mjs.
 import assert from 'node:assert/strict'
@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url'
 const directory = resolve(process.argv[2] ?? '')
 assert(process.argv[2], 'Usage: node tests/host-rc3.mjs /absolute/plugin/directory')
 const installed = createRequire(join(directory, 'package.json'))
+assert.equal(installed('@deepseek-ai/dsh-cua/package.json').version, installed('./package.json').dependencies['@deepseek-ai/dsh-cua'])
 const cua = createRequire(installed.resolve('@deepseek-ai/dsh-cua/package.json'))
 const load = name => import(pathToFileURL(cua.resolve(`@deepseek-ai/${name}`)))
 const plugin = await import(pathToFileURL(installed.resolve(installed('./package.json').name)))
@@ -308,7 +309,7 @@ try {
   assert.equal(last('pressKey').useSystemInput, true)
   assert.equal(last('sendKeyEvent').useSystemInput, true)
   assert.equal(last('click').useSystemInput, true)
-  assert.equal(last('typeText').useSystemInput, undefined, 'rc.3 typeText does not forward useSystemInput')
+  assert.equal(last('typeText').useSystemInput, undefined, 'shared typeText does not forward useSystemInput')
   assert.equal(last('setValue').value, 'after')
   assert.equal(last('getState').maxElements, 2000, 'Host supplies configured traversal limits when the caller omits them')
   assert.equal(last('getState').maxDepth, 25)
@@ -316,10 +317,10 @@ try {
   await provider.dispose()
   provider = undefined
   assert.equal(ctx.computerUse.providerName, undefined)
-  console.log('rc.3 Host: capabilities, consent, discovery, tools, screenshot admission, system-input flags and teardown passed')
+  console.log('Host: capabilities, consent, discovery, tools, screenshot admission, system-input flags and teardown passed')
 
   // Default program mode: the private cua binding and cua_run_code are both
-  // provided by rc.3; the Linux layer wraps them without replacing identity.
+  // provided by the shared package; Linux wraps them without replacing identity.
   provider = await ctx.plugin(plugin, {
     helperPath: helper,
     offerSkill: false,
@@ -382,7 +383,7 @@ try {
   ], 'program changes must keep the authorized handle')
   const programGet = programLog.find(row => row.method === 'getApp')
   assert(programGet.params.selector.startsWith('@linux-cua:getApp:1:'), 'program getApp must carry the explicit-options envelope')
-  console.log('rc.3 program mode: private binding wrapping, object API, in-place switching and rejection passed')
+  console.log('Program mode: private binding wrapping, object API, in-place switching and rejection passed')
 } finally {
   if (provider) await provider.dispose().catch(() => {})
   if (ctx) await ctx.fiber.dispose().catch(() => {})

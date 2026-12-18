@@ -408,7 +408,7 @@ pub fn discover<S, F>(
         return Ok(Value::Array(rows));
     }
     // The Linux plugin layer carries the explicit options through the shared
-    // rc.3 selector slot. Direct native clients use the same versioned envelope.
+    // selector slot. Direct native clients use the same versioned envelope.
     let payload = params["selector"]
         .as_str()
         .and_then(crate::contract::get_app)

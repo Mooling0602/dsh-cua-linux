@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) · 简体中文
 
-本文说明 DSH `0.3.0-rc.3` 中 `cua` 和 `cua_run_code` 的 Linux 选项与行为。首次使用见[开始使用](../../README.zh.md#开始使用)，桌面版集成见[打包与兼容性](../../docs/compatibility.zh.md)。
+本文说明 [package.json](package.json) 所声明 DSH 版本中 `cua` 和 `cua_run_code` 的 Linux 选项与行为。首次使用见[开始使用](../../README.zh.md#开始使用)，桌面版集成见[打包与兼容性](../../docs/compatibility.zh.md)。
 
 ## 选择交互方式
 
@@ -45,7 +45,7 @@ config:
 | `helperPath` | 默认为相对编译后入口的包内 `../bin/dsh-cua-atspi`。覆盖时必须指定匹配驱动的绝对路径。 |
 | `screenshotTimeoutMs` | 默认为 `30000`，上限为 `timeoutMs`。包含用户选择捕获源的时间。 |
 
-共享字段保持 rc.3 的语义。`approvalTimeoutMs` 控制授权询问的时限，而非原生操作时限。`screenshotTarget` 限制交付图像的大小，不改变桌面的逻辑尺寸。工具呈现与技能见[模型体验](#模型体验)。
+共享 CUA 字段保持原有语义。`approvalTimeoutMs` 控制授权询问的时限，而非原生操作时限。`screenshotTarget` 限制交付图像的大小，不改变桌面的逻辑尺寸。工具呈现与技能见[模型体验](#模型体验)。
 
 ## 发现、授权与启动
 
@@ -107,7 +107,7 @@ config:
 
 当前桌面系统输入要求用户允许发起请求（默认关闭）、取得必要的会话批准、使用受支持的后端、拥有操作系统对 `/dev/uinput` 的访问权，并且**每个受支持的调用都传入 `useSystemInput: true`**。关闭请求开关后即使已获批准也会被阻止。AT-SPI 在打开设备前和派发前分别核验前台归属，不持续锁定焦点。视觉输入没有这项保护。
 
-`pressKey` 和 `sendKeyEvent` 接受可打印的 US-ASCII 字符及带修饰键的命名按键。共享 rc.3 的 `typeText` 没有系统输入标志，因此不能在当前桌面打字。在虚拟屏上省略 `useSystemInput`，私有座席的 `typeText` 支持 Unicode。即使操作取消，也要用对应的抬起事件释放按住的按键和鼠标按钮。
+`pressKey` 和 `sendKeyEvent` 接受可打印的 US-ASCII 字符及带修饰键的命名按键。共享 `typeText` 接口没有系统输入标志，因此不能在当前桌面打字。在虚拟屏上省略 `useSystemInput`，私有座席的 `typeText` 支持 Unicode。即使操作取消，也要用对应的抬起事件释放按住的按键和鼠标按钮。
 
 ### 视觉反馈
 
@@ -117,7 +117,7 @@ config:
 
 ## 模型体验
 
-`agentPreset` 默认为 `ptc`。在共享 rc.3 中，组合后的预设与该值匹配时提供原始 `cua`，其他预设使用独立的 `cua_run_code` 工具。设置 `agentPreset: false` 会直接选择原始调用。存在技能注册表时，`offerSkill: true` 会注册 `computer-use` 和两个 Linux 补充技能，直到卸载。设置 `offerSkill: false` 时改为内联提供 Linux 流程。
+`agentPreset` 默认为 `ptc`。组合后的预设与该值匹配时提供原始 `cua`，其他预设使用独立的 `cua_run_code` 工具。设置 `agentPreset: false` 会直接选择原始调用。存在技能注册表时，`offerSkill: true` 会注册 `computer-use` 和两个 Linux 补充技能，直到卸载。设置 `offerSkill: false` 时改为内联提供 Linux 流程。
 
 在程序中只展示下一步判断所需的信息。例如，以下调用列出候选项，不会选择或启动应用：
 

@@ -1,5 +1,5 @@
 /**
- * Linux-owned tool contract over the installed rc.3 CUA provider.
+ * Linux-owned tool contract over the installed CUA provider.
  *
  * The upstream installer registers one raw `cua` tool and the program bridge
  * for it. Its published schema has no provider extension hook, so this layer
@@ -95,7 +95,7 @@ function checkedControl(method: string, params: unknown): RecordValue {
 }
 
 /**
- * Wrap all Linux-relevant registrations from one installed rc.3 provider.
+ * Wrap all Linux-relevant registrations from one installed provider.
  * @param ctx - Provider context, after installCua registered its tools.
  */
 export function installLinuxInterface(ctx: any): void {
@@ -107,11 +107,11 @@ export function installLinuxInterface(ctx: any): void {
   const linuxParameters = (original: unknown): RecordValue => {
     const schema = JSON.parse(JSON.stringify(original)) as RecordValue
     const branches = schema.oneOf as RecordValue[]
-    if (!Array.isArray(branches)) throw new Error('Unexpected rc.3 CUA tool schema: missing oneOf')
+    if (!Array.isArray(branches)) throw new Error('Unexpected CUA tool schema: missing oneOf')
     const branchFor = (name: string): RecordValue => {
       const found = branches.find(branch => (branch.properties as RecordValue | undefined)?.method
         && ((branch.properties as RecordValue).method as RecordValue).const === name)
-      if (!found) throw new Error(`Unexpected rc.3 CUA tool schema: missing ${name}`)
+      if (!found) throw new Error(`Unexpected CUA tool schema: missing ${name}`)
       return found
     }
     const optionProperties = {

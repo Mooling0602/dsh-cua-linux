@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English · [简体中文](README.zh.md)
 
-This reference describes the Linux options and behavior of `cua` and `cua_run_code` in DSH `0.3.0-rc.3`. For a first task, see [Getting started](../../README.md#getting-started). For Desktop integration, see [Packaging and compatibility](../../docs/compatibility.md).
+This reference describes the Linux options and behavior of `cua` and `cua_run_code` for the DSH version declared in [package.json](package.json). For a first task, see [Getting started](../../README.md#getting-started). For Desktop integration, see [Packaging and compatibility](../../docs/compatibility.md).
 
 ## Choose an interaction
 
@@ -45,7 +45,7 @@ config:
 | `helperPath` | Defaults to the packaged `../bin/dsh-cua-atspi` relative to the compiled entry point. An override must be an absolute path to a matching driver. |
 | `screenshotTimeoutMs` | Defaults to `30000`, capped by `timeoutMs`. Includes the time the user spends choosing a source. |
 
-Shared rc.3 fields retain their meaning. `approvalTimeoutMs` controls approval questions, not native operations. `screenshotTarget` controls delivered image limits; it does not change the desktop's logical size. Tool presentation and skills are described under [Model experience](#model-experience).
+Shared CUA fields retain their meaning. `approvalTimeoutMs` controls approval questions, not native operations. `screenshotTarget` controls delivered image limits; it does not change the desktop's logical size. Tool presentation and skills are described under [Model experience](#model-experience).
 
 ## Discovery, consent and launch
 
@@ -107,7 +107,7 @@ Cancellation returns `SCREENSHOT_CANCELLED`, denial `PERMISSION_DENIED` and miss
 
 Current Desktop system input requires the user to enable requests (off by default), any required session approval, a supported backend, OS access to `/dev/uinput` and **`useSystemInput: true` on every supported call**. Turning requests off blocks them even after approval. AT-SPI checks foreground ownership before opening the device and again before dispatch, not continuously. Visual input has no such guard.
 
-`pressKey` and `sendKeyEvent` accept printable US-ASCII and named keys with modifiers. Shared rc.3 `typeText` has no system-input flag, so it cannot type on the Current Desktop. On the Virtual Screen omit `useSystemInput`; its private seat accepts Unicode `typeText`. Release held keys and buttons with matching up events even after cancellation.
+`pressKey` and `sendKeyEvent` accept printable US-ASCII and named keys with modifiers. The shared `typeText` interface has no system-input flag, so it cannot type on the Current Desktop. On the Virtual Screen omit `useSystemInput`; its private seat accepts Unicode `typeText`. Release held keys and buttons with matching up events even after cancellation.
 
 ### Visual feedback
 
@@ -117,7 +117,7 @@ With `indicator` enabled, a compatible Wayland layer-shell host can show a marke
 
 ## Model experience
 
-`agentPreset` defaults to `ptc`. In shared rc.3 a matching composed preset receives raw `cua`; other presets use the standalone `cua_run_code` tool. Setting `agentPreset: false` selects raw calls directly. With a skill registry, `offerSkill: true` registers `computer-use` and both Linux supplements until unload. With `offerSkill: false` the Linux procedures appear inline instead.
+`agentPreset` defaults to `ptc`. A matching composed preset receives raw `cua`; other presets use the standalone `cua_run_code` tool. Setting `agentPreset: false` selects raw calls directly. With a skill registry, `offerSkill: true` registers `computer-use` and both Linux supplements until unload. With `offerSkill: false` the Linux procedures appear inline instead.
 
 In a program, inspect only the values needed for the next decision. For example, this lists candidates without selecting or launching one:
 

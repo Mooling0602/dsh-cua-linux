@@ -1,4 +1,4 @@
-// Opt-in rc.3 Host test: run ONLY inside an isolated desktop with a disposable
+// Opt-in Host test: run ONLY inside an isolated desktop with a disposable
 // Zenity --entry fixture. Usage: node integration.mjs /absolute/plugin/directory PID
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -78,7 +78,7 @@ async function exercise(ctx) {
     screenshotTarget: { longEdge: 1024, maxBytes: 1024 * 1024 } })
   assert.equal(ctx.computerUse.providerName, 'dsh-cua')
   assert(ctx.get('cuaAccess'), 'Missing native application consent service')
-  // rc.3's systemStatus schema has no Linux member. Application decisions are
+  // The shared systemStatus schema has no Linux member. Application decisions are
   // independent of that closed permission union and remain usable here.
   const decisions = await ctx.cuaAccess.applications()
   assert.deepEqual(decisions.allowedApps, [])

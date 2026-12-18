@@ -1,5 +1,5 @@
 //! Versioned envelopes used by the Linux plugin layer to carry options through
-//! the upstream rc.3 request schema without changing shared package files.
+//! the upstream request schema without changing shared package files.
 use serde_json::Value;
 
 pub const SELECTOR_PREFIX: &str = "@linux-cua:getApp:1:";

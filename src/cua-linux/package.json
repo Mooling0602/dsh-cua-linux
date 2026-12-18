@@ -1,6 +1,6 @@
 {
   "name": "@mooling0602/dsh-cua-linux",
-  "version": "0.3.0-rc.3",
+  "version": "0.3.0-rc.4",
   "private": true,
   "description": "Linux Computer Use backend with AT-SPI, a private Virtual Screen and best-effort Current Desktop visual access",
   "repository": "github:Mooling0602/dsh-cua-linux",
@@ -16,16 +16,16 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-cua": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-cua": "0.3.0-rc.4",
     "@deepseek-ai/schemastery": "~3.20.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-computer-use": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-user-questions": "0.3.0-rc.3"
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-computer-use": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-user-questions": "0.3.0-rc.4"
   }
 }

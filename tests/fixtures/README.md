@@ -11,7 +11,7 @@ Start with the [offline commands](../../DEVELOP.md#offline-checks). This guide d
 | Rust unit tests | JSONL and UTF-8 limits, handle and grant isolation, ambiguous or stale targets, image validation, focus checks, output mapping, held input and cancellation with fake devices, theme selection and UI messages | Actual compositor behavior, hardware input or application response |
 | [native-contract.mjs](../native-contract.mjs) | Real helper startup, request IDs, result limits, errors and EOF. `--pending` adds a temporary desktop entry, explicit targeting in both environments, authorization IDs, artwork and a marker that detects an unintended launch. | A running application, real consent or graphical launch |
 | [test.mjs](../test.mjs) | Installed exports, version, both preference translations, configuration defaults, overrides, invalid values and driver protocol | Rendering the settings page |
-| [seam.mjs](../seam.mjs) | Real rc.3 registries, provider setup, skill registration and withdrawal | Desktop permissions |
+| [seam.mjs](../seam.mjs) | Real shared registries, provider setup, skill registration and withdrawal | Desktop permissions |
 | [native-rc3.mjs](../native-rc3.mjs) | Shared `NativeClient` communicating with the Rust helper for `getCapabilities` and `permissionStatus`, then disposal | Parsing Linux status through the shared Host permission union |
 | [host-rc3.mjs](../host-rc3.mjs) | Real Host with a controlled Node peer: raw/program validation, allow/deny, automatic launch, icon transfer, switching, ordinary methods, stale state, actions, attachment handling and system-input flags | Native launch, real focus, captured pixels or injected events |
 
@@ -44,9 +44,9 @@ The [fake Portal](portal.rs) covers missing window sources, cancellation, unexpl
 
 ### Optional packaged Host integration
 
-This requires Node 24 and a trusted [assembled rc.3 package](../../docs/compatibility.md#package-contents). Set `DSH_CUA_TEST_PLUGIN` to that absolute directory and rerun the preceding command. Do not point it at the helper. The fixture supplies the PID and private environment to [integration.mjs](../integration.mjs); never supply `--private-focus` by hand.
+This requires Node 24 and a trusted [assembled package](../../docs/compatibility.md#package-contents) with the declared dependencies. The fixture does not assemble it; the current Nix driver and provider definitions still refer to the former source layout. Set `DSH_CUA_TEST_PLUGIN` to the separately assembled package's absolute directory and rerun the preceding command. Do not point it at the helper. The fixture supplies the PID and private environment to [integration.mjs](../integration.mjs); never supply `--private-focus` by hand.
 
-The script uses temporary DSH state and an isolated Cordis context, not a user profile. It denies and allows access in separate sessions, keeps system input blocked, checks that capture is unavailable without Portal, activates Alpha, rejects stale snapshots and wrong windows, writes and reads an accessible field, then confirms Alpha exits while Beta remains. The script targets rc.3 application decisions; packaged rc.3 acceptance remains unverified.
+The script uses temporary DSH state and an isolated Cordis context, not a user profile. It denies and allows access in separate sessions, keeps system input blocked, checks that capture is unavailable without Portal, activates Alpha, rejects stale snapshots and wrong windows, writes and reads an accessible field, then confirms Alpha exits while Beta remains. The script uses application access decisions rather than the shared system-status union. It has not been rerun against a packaged rc.4 Desktop; controlled Host checks do not replace that acceptance.
 
 ## Umbriel IPC prototype
 

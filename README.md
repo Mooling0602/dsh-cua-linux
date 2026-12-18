@@ -6,7 +6,7 @@ English · [简体中文](README.zh.md)
 
 ## Getting started
 
-Use a Desktop build that includes this backend. This repository is not a standalone plugin for the official Desktop app. Distribution packaging is in transition; there is no installation command for the current source tree.
+Use a Desktop build that includes this backend. This repository is not a standalone plugin for the official Desktop app. The current Nix driver and provider build definitions still reference the former source layout, so this repository does not yet provide an installation command for the current source tree. See [Packaging and compatibility](docs/compatibility.md) for the remaining integration requirements.
 
 1. In Desktop, open **Plugins → Built-in plugin settings** and enable **Computer use**.
 2. Name the application, the screen and the stopping point. For a read-only first task, try: “Look at the text editor already open on my Current Desktop. Tell me the document title without changing anything.”

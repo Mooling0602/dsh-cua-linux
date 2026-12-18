@@ -10,7 +10,6 @@ Working rules for coding agents in this repository. Start with [the project snap
 - Respect permission boundaries in tests, fixtures, guidance, skills, and helpers. Never bypass CUA consent, Portal prompts, or system-input approval, never expose Portal tokens, and never let tests touch the user's desktop or real input devices.
 - Change the TypeScript seam and Rust driver together when their config or internal protocol changes. Add regression coverage for changed behavior, including raw `cua` and program-mode paths where both exist.
 - Run the applicable [offline checks](DEVELOP.md#offline-checks). Report skipped or desktop-only validation as unverified; mocks and unit tests are not real-desktop acceptance.
-- `nix/`, `compat/`, and `tests/compat.mjs` belong to the historical rc.2 packaging path. Do not treat them as current rc.3 validation or change them unless the task explicitly covers packaging migration.
 
 ## Documentation and Git
 

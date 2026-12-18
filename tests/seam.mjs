@@ -1,4 +1,4 @@
-// rc.3 seam checks against a real shared Host consumer. They do not start a
+// Seam checks against a real shared Host consumer. They do not start a
 // desktop session, request permissions, create a native channel, or send input.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -10,6 +10,7 @@ assert(process.argv[2], 'Usage: node tests/seam.mjs /absolute/plugin/directory')
 
 const installed = createRequire(join(directory, 'package.json'))
 const pkg = installed('./package.json')
+assert.equal(installed('@deepseek-ai/dsh-cua/package.json').version, pkg.dependencies['@deepseek-ai/dsh-cua'])
 const cua = createRequire(installed.resolve('@deepseek-ai/dsh-cua/package.json'))
 const load = name => import(pathToFileURL(cua.resolve(`@deepseek-ai/${name}`)))
 const local = path => import(pathToFileURL(join(directory, path)))
@@ -144,4 +145,4 @@ try {
   await disabled.ctx.fiber.dispose()
 }
 
-console.log('rc.3 seam: config, proactive AT-SPI and launch guidance, supplemental skills and withdrawal passed')
+console.log('Host seam: config, proactive AT-SPI and launch guidance, supplemental skills and withdrawal passed')

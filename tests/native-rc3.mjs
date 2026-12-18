@@ -1,4 +1,4 @@
-// Exercise the rc.3 NativeClient envelope against the real Rust helper through
+// Exercise the shared NativeClient envelope against the real Rust helper through
 // the provider-owned channel factory. No desktop or permission prompt is used.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 const directory = resolve(process.argv[2] ?? '')
 assert(process.argv[2], 'Usage: node tests/native-rc3.mjs /absolute/plugin/directory')
 const installed = createRequire(join(directory, 'package.json'))
+assert.equal(installed('@deepseek-ai/dsh-cua/package.json').version, installed('./package.json').dependencies['@deepseek-ai/dsh-cua'])
 const cua = createRequire(installed.resolve('@deepseek-ai/dsh-cua/package.json'))
 const load = name => import(pathToFileURL(cua.resolve(`@deepseek-ai/${name}`)))
 const local = path => import(pathToFileURL(join(directory, path)))
@@ -85,4 +86,4 @@ try {
 } finally {
   await client.dispose()
 }
-console.log('rc.3 native client: hello channel, requests and disposal passed')
+console.log('NativeClient: hello channel, requests and disposal passed')
