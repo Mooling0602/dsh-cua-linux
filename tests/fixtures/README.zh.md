@@ -32,6 +32,12 @@ cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test ui
 
 ## 私有 headless Umbriel 回归
 
+独立的 [portal_persistence.rs](../portal_persistence.rs) 测试启动私有 D-Bus 守护进程和模拟 ScreenCast 服务，只使用临时状态和合成令牌。它验证无效流之后仍会替换令牌，以及后续连接能够复用；不会访问桌面或真实 Portal。
+
+```sh
+cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test portal_persistence -- --ignored
+```
+
 [desktop_private.rs](../desktop_private.rs) 创建临时 `XDG_RUNTIME_DIR`，启动关闭 XWayland 和自动启动项的无头 Umbriel，并提供独立的会话总线和无障碍总线。子进程环境重新构建，不继承用户的显示或总线地址。将 `umbriel`、`zenity` 和 `dbus-daemon` 放在 `PATH` 中，并按上文准备 AT-SPI 服务。只跑 Rust 测试时不要设置 `DSH_CUA_TEST_PLUGIN`。
 
 ```sh

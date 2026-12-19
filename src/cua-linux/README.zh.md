@@ -99,7 +99,7 @@ config:
 
 说明涉及的应用、窗口或输出以及用途。只能由用户亲自选择、批准或取消。不得通过 CUA 或脚本操作权限对话框。当前桌面 AT-SPI 每次截图都会打开仅限窗口的选择器。视觉捕获建立仅限监视器的会话，在当前连接内复用该输出，直到失败、取消、撤销或断连。
 
-开启 `saveScreenCaptureAuthorization` 后，驱动会请求 Portal 持久保存监视器选择。Portal 仍可能要求重选或撤销授权。只有驱动可以处理保存在 `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token`（回退到 `~/.local/state/dsh-cua-linux/screencast-restore-token`）的不透明令牌。不要自行读取、打印、编辑或复制它。恢复时取消或拒绝会丢弃失效令牌。关闭选项会在驱动启动时删除本地令牌，不撤销系统级授权。窗口捕获从不使用该令牌。
+开启 `saveScreenCaptureAuthorization` 后，驱动会请求 Portal 持久保存监视器选择。Portal 仍可能要求重选或撤销授权。只有驱动可以处理保存在 `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token`（回退到 `~/.local/state/dsh-cua-linux/screencast-restore-token`）的不透明令牌。不要自行读取、打印、编辑或复制它。私有锁会在驱动进程间串行化令牌的恢复和替换；等待计入截图时限，锁或状态目录不可用时截图会失败。恢复时取消或拒绝会丢弃失效令牌。关闭选项会在驱动启动时尝试删除本地令牌，不撤销系统级授权；存储不可访问或其他进程持锁时可能删除失败。窗口捕获从不使用该令牌。
 
 取消返回 `SCREENSHOT_CANCELLED`，拒绝返回 `PERMISSION_DENIED`，缺少后端支持返回 `UNSUPPORTED_OPERATION`。出错或超时后不要自动重新打开选择器。取消或拒绝后需等待用户明确许可。
 

@@ -32,6 +32,12 @@ cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test ui
 
 ## Private headless Umbriel regression
 
+The standalone [portal_persistence.rs](../portal_persistence.rs) test starts a private D-Bus daemon and a fake ScreenCast service, using only temporary state and synthetic tokens. It verifies token replacement after an invalid stream and reuse by subsequent connections; it does not access the desktop or a real Portal.
+
+```sh
+cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test portal_persistence -- --ignored
+```
+
 [desktop_private.rs](../desktop_private.rs) creates a temporary `XDG_RUNTIME_DIR`, starts headless Umbriel without XWayland or autostart and supplies its own session and accessibility buses. Child environments are rebuilt rather than inheriting the user's display or bus addresses. Put `umbriel`, `zenity` and `dbus-daemon` on `PATH` and provide AT-SPI services as above. Leave `DSH_CUA_TEST_PLUGIN` unset for Rust-only tests.
 
 ```sh

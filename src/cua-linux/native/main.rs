@@ -129,8 +129,10 @@ fn main() -> io::Result<()> {
     }
     let mut input = BufReader::new(io::stdin());
     let config = Config::read(&mut input)?;
-    if !config.save_screen_capture_authorization {
-        let _ = dsh_cua_linux_driver::portal::forget_saved_restore_token();
+    if !config.save_screen_capture_authorization
+        && dsh_cua_linux_driver::portal::forget_saved_restore_token().is_err()
+    {
+        eprintln!("Could not remove saved screen capture authorization");
     }
     let mut display = current_visual::Display::new(config.save_screen_capture_authorization);
     let limit = config.max_response_bytes;

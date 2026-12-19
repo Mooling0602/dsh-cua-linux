@@ -12,6 +12,7 @@ use crate::{
 use std::{
     collections::HashMap,
     env, fs,
+    fs::File,
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -54,8 +55,13 @@ const STREAM_SIZE: Failure = (
     "Portal stream dimensions do not match the selected window's proportions",
 );
 const TOKEN_FILE: &str = "screencast-restore-token";
+const TOKEN_LOCK_FILE: &str = "screencast-restore-token.lock";
 const TOKEN_LIMIT: u64 = 4096;
 const PERSIST_MODE_FOREVER: u32 = 2;
+const STORAGE_FAILED: Failure = (
+    "SCREENSHOT_FAILED",
+    "Screen capture authorization storage is unavailable",
+);
 type Props = HashMap<String, OwnedValue>;
 type Streams = Vec<(u32, Props)>;
 
@@ -95,13 +101,7 @@ fn load_restore_token_from(dir: &Path) -> Option<String> {
     valid_token(token).then(|| token.to_owned())
 }
 
-fn save_restore_token_to(dir: &Path, token: &str) -> io::Result<()> {
-    if !valid_token(token) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid portal restore token",
-        ));
-    }
+fn prepare_token_dir(dir: &Path) -> io::Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -113,7 +113,47 @@ fn save_restore_token_to(dir: &Path, token: &str) -> io::Result<()> {
             "portal token directory is not a private directory",
         ));
     }
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+// Portal restore tokens are single-use. Hold this lock from before loading a
+// token until its replacement has been saved, including across the picker.
+fn lock_tokens(dir: &Path, check: Check<'_>) -> Result<File, Failure> {
+    prepare_token_dir(dir).map_err(|_| STORAGE_FAILED)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir.join(TOKEN_LOCK_FILE))
+        .map_err(|_| STORAGE_FAILED)?;
+    if !file.metadata().map_err(|_| STORAGE_FAILED)?.is_file() {
+        return Err(STORAGE_FAILED);
+    }
+    loop {
+        check()?;
+        // SAFETY: flock only operates on this live file descriptor.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(file);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::WouldBlock && error.kind() != io::ErrorKind::Interrupted {
+            return Err(STORAGE_FAILED);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn save_restore_token_to(dir: &Path, token: &str) -> io::Result<()> {
+    if !valid_token(token) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid portal restore token",
+        ));
+    }
+    prepare_token_dir(dir)?;
     let temporary = dir.join(format!(".restore-token-{}", nonce()?));
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -155,8 +195,21 @@ fn forget_restore_token_in(dir: &Path) -> io::Result<()> {
 /// Forget the local Portal restore token without following links or touching Portal grants.
 pub fn forget_saved_restore_token() -> io::Result<()> {
     match state_dir() {
-        Some(dir) => forget_restore_token_in(&dir),
+        Some(dir) if dir.exists() => {
+            let start = Instant::now();
+            let check = || {
+                if start.elapsed() >= Duration::from_secs(2) {
+                    Err(TIMED_OUT)
+                } else {
+                    Ok(())
+                }
+            };
+            let _lock = lock_tokens(&dir, &check)
+                .map_err(|_| io::Error::other("portal token storage is busy or unavailable"))?;
+            forget_restore_token_in(&dir)
+        }
         None => Ok(()),
+        Some(_) => Ok(()),
     }
 }
 
@@ -518,11 +571,17 @@ impl OutputSession {
                 "Current Desktop capture requires GStreamer",
             ));
         }
-        let saved = if persist {
-            state_dir().and_then(|dir| load_restore_token_from(&dir))
+        let dir = if persist {
+            Some(state_dir().ok_or(STORAGE_FAILED)?)
         } else {
             None
         };
+        let _lock = dir
+            .as_deref()
+            .map(|dir| lock_tokens(dir, &guard))
+            .transpose()?;
+        let saved = dir.as_deref().and_then(load_restore_token_from);
+        let mut started_ok = false;
         let result = (|| -> Result<Self, Failure> {
             let portal = Portal::new(MONITOR)?;
             let mut created =
@@ -538,6 +597,7 @@ impl OutputSession {
             )?;
             let mut started =
                 portal.request("Start", Some(&session), MONITOR, false, None, &guard)?;
+            started_ok = true;
             let returned = if persist {
                 started
                     .remove("restore_token")
@@ -545,13 +605,25 @@ impl OutputSession {
             } else {
                 None
             };
+            // A successful Start consumes the previous token even if stream
+            // validation or a later frame capture fails. Save its replacement
+            // before doing either, while still holding the cross-process lock.
+            if let Some(dir) = &dir {
+                match returned {
+                    Some(token) if save_restore_token_to(dir, &token).is_ok() => {}
+                    Some(_) => {
+                        eprintln!("Could not save screen capture authorization");
+                        let _ = forget_restore_token_in(dir);
+                    }
+                    None => {
+                        let _ = forget_restore_token_in(dir);
+                    }
+                }
+            }
             let streams = Streams::try_from(started.remove("streams").ok_or(INVALID_STREAM)?)
                 .map_err(|_| INVALID_STREAM)?;
             let (node, info) = output_stream(streams)?;
             guard()?;
-            if let (Some(token), Some(dir)) = (returned, state_dir()) {
-                let _ = save_restore_token_to(&dir, &token);
-            }
             Ok(Self {
                 portal,
                 session,
@@ -559,10 +631,12 @@ impl OutputSession {
                 info,
             })
         })();
-        if persist && saved.is_some() {
+        if persist && saved.is_some() && !started_ok {
             if let Err((code, _)) = &result {
                 if matches!(*code, "SCREENSHOT_CANCELLED" | "PERMISSION_DENIED") {
-                    let _ = forget_saved_restore_token();
+                    if let Some(dir) = &dir {
+                        let _ = forget_restore_token_in(dir);
+                    }
                 }
             }
         }
@@ -684,6 +758,56 @@ mod tests {
             load_restore_token_from(&dir).as_deref(),
             Some("saved-token")
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restore_token_lock_serializes_read_and_rotation() {
+        let root = temporary_dir();
+        let dir = root.join("dsh-cua-linux");
+        save_restore_token_to(&dir, "first").unwrap();
+        let first_lock = lock_tokens(&dir, &|| Ok(())).unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let second_dir = dir.clone();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let _lock = lock_tokens(&second_dir, &|| Ok(())).unwrap();
+            let value = load_restore_token_from(&second_dir);
+            finished_tx.send(value).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(finished_rx
+            .recv_timeout(Duration::from_millis(100))
+            .is_err());
+        save_restore_token_to(&dir, "second").unwrap();
+        drop(first_lock);
+        assert_eq!(
+            finished_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .as_deref(),
+            Some("second")
+        );
+        worker.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restore_token_lock_obeys_cancellation() {
+        let root = temporary_dir();
+        let dir = root.join("dsh-cua-linux");
+        let lock = lock_tokens(&dir, &|| Ok(())).unwrap();
+        let start = Instant::now();
+        let result = lock_tokens(&dir, &|| {
+            if start.elapsed() >= Duration::from_millis(30) {
+                Err(TIMED_OUT)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(matches!(result, Err(TIMED_OUT)));
+        drop(lock);
         fs::remove_dir_all(root).unwrap();
     }
 
