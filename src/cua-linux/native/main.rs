@@ -82,6 +82,25 @@ fn dispatch(method: &str) -> Result<Value, (&'static str, &'static str)> {
     }
 }
 
+fn apply_permission_probes(
+    method: &str,
+    result: &mut Value,
+    accessibility: bool,
+    screen_recording: bool,
+    system_input: bool,
+) {
+    let permissions = if method == "permissionStatus" {
+        &mut *result
+    } else {
+        &mut result["permissions"]
+    };
+    permissions["accessibility"] = json!(accessibility);
+    permissions["screenRecording"] = json!(screen_recording);
+    if method == "permissionStatus" {
+        permissions["systemInput"] = json!(system_input);
+    }
+}
+
 fn reply(frame: &Value, limit: usize, result: runtime::Result<Value>) -> io::Result<Vec<u8>> {
     let id = frame["id"]
         .as_str()
@@ -164,22 +183,19 @@ fn main() -> io::Result<()> {
                 ),
                 (Some(method @ ("getCapabilities" | "permissionStatus")), Some(_)) => {
                     let mut result = dispatch(method)?;
-                    if dsh_cua_linux_driver::atspi::roots(&mut worlds.current).is_some() {
-                        let permissions = if method == "permissionStatus" {
-                            &mut result
-                        } else {
-                            &mut result["permissions"]
-                        };
-                        permissions["accessibility"] = json!(true);
-                        permissions["screenRecording"] =
-                            json!(dsh_cua_linux_driver::portal::available());
-                        if method == "permissionStatus" {
-                            permissions["systemInput"] = json!(
-                                dsh_cua_linux_driver::uinput::available()
-                                    && dsh_cua_linux_driver::desktop::available(&|| request.check())
-                            );
-                        }
-                    }
+                    let accessibility =
+                        dsh_cua_linux_driver::atspi::roots(&mut worlds.current).is_some();
+                    let screen_recording = dsh_cua_linux_driver::portal::available();
+                    let system_input = method == "permissionStatus"
+                        && dsh_cua_linux_driver::uinput::available()
+                        && dsh_cua_linux_driver::desktop::available(&|| request.check());
+                    apply_permission_probes(
+                        method,
+                        &mut result,
+                        accessibility,
+                        screen_recording,
+                        system_input,
+                    );
                     Ok(result)
                 }
                 (
@@ -311,6 +327,45 @@ mod tests {
         let error: Value = serde_json::from_slice(&shorter).unwrap();
         assert_eq!(error["error"]["code"], "NATIVE_RESPONSE_LIMIT");
         assert!(reply(&frame, shorter.len() - 1).is_err());
+    }
+
+    #[test]
+    fn permission_probes_are_independent() {
+        let mut status = dispatch("permissionStatus").unwrap();
+        apply_permission_probes("permissionStatus", &mut status, false, true, true);
+        assert_eq!(
+            status,
+            json!({
+                "platform": "linux",
+                "helper": {"name": "AT-SPI"},
+                "accessibility": false,
+                "screenRecording": true,
+                "systemInput": true,
+            })
+        );
+
+        let mut capabilities = dispatch("getCapabilities").unwrap();
+        apply_permission_probes("getCapabilities", &mut capabilities, false, true, true);
+        assert_eq!(
+            capabilities,
+            json!({
+                "permissions": {"accessibility": false, "screenRecording": true},
+                "sessionLocked": null,
+            })
+        );
+
+        let mut status = dispatch("permissionStatus").unwrap();
+        apply_permission_probes("permissionStatus", &mut status, true, false, false);
+        assert_eq!(
+            status,
+            json!({
+                "platform": "linux",
+                "helper": {"name": "AT-SPI"},
+                "accessibility": true,
+                "screenRecording": false,
+                "systemInput": false,
+            })
+        );
     }
 
     #[test]
