@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | Rust 单元测试 | JSONL/UTF-8 限制、带路由前缀选择器校验、世界与授权代数、过期/歧义身份、图像校验、输出几何、假设备输入取消、相对 uinput 移动、指定激活行、焦点/目标检查与指示器绘制 | 真实合成器行为、硬件响应或应用效果 |
 | [native-contract.mjs](../native-contract.mjs) | 真实辅助程序启动、严格 `hello`、请求 ID、限制、EOF 与错误；`--pending` 创建临时桌面条目，检查两个带路由前缀的空闲候选、待定选择与授权而不启动、图标以及无限定或未知选择器拒绝 | 真实应用同意或图形启动 |
-| [test.mjs](../test.mjs) | 装配包元数据与 `0.4.0-alpha.1` 依赖版本、共享配置默认值（`simulateUserInput`、批准与批准超时）、导出语言元数据和默认/非法配置 | 设置页渲染 |
-| [seam.mjs](../seam.mjs) | 真实共享注册表、提供方初始化、含 Host 解析坐标与相对 `moveBy` 的官方指导组合、仅共享 `computer-use` 技能、释放和卸载 | 真实桌面权限 |
+| [test.mjs](../test.mjs) | 装配包元数据与 `0.4.0-alpha.2` 依赖版本、共享配置默认值（`simulateUserInput`、批准、批准超时与 `progressiveDisclosure`）、导出语言元数据和默认/非法配置 | 设置页渲染 |
+| [seam.mjs](../seam.mjs) | 真实共享注册表、提供方初始化、含 Host 解析坐标与相对 `moveBy` 的官方指导组合、含随包行为规范的共享 `computer-use` 技能按需披露、`offerSkill: false` 的仅 API 模式、关闭 `progressiveDisclosure` 及无技能工具时的内联回退，以及释放和卸载 | 真实桌面权限 |
 | [native.mjs](../native.mjs) | 共享 `NativeClient` 用私有 hello 启动真实辅助程序，请求能力和状态后释放 | 通过打包 Host 解析 Linux 状态 |
-| [host.mjs](../host.mjs) | 真实 Host 后面的受控 Node 驱动对端，覆盖原始与程序路径的共享 schema 与程序对象、带路由选择、额外选项与无限定拒绝、同意/拒绝、自动启动、图标、过期快照、动作、附件、必需系统输入标志、拒绝不支持的 `typeText` 以及拒绝不被绕过；还覆盖 0.4 默认系统输入策略、归一化坐标到窗口坐标点的映射、原始/程序路径 `moveBy` 以及批准触发且携带所选 `windowId` 的 `activate` | 原生启动、真实焦点、实际像素或输入派发 |
+| [host.mjs](../host.mjs) | 真实 Host 后面的受控 Node 驱动对端，覆盖原始与程序路径的共享 schema 与程序对象、带路由选择、额外选项与无限定拒绝、同意/拒绝、自动启动、图标、过期快照、动作、附件、必需系统输入标志、拒绝不支持的 `typeText` 以及拒绝不被绕过；还覆盖 0.4 默认系统输入策略、归一化坐标到窗口坐标点的映射、原始/程序路径 `moveBy`、批准触发且携带所选 `windowId` 的 `activate`，以及每 Agent 默认按需披露通过共享 `computer-use` 技能提供 Linux 指导 | 原生启动、真实焦点、实际像素或输入派发 |
 
 [offline.json](offline.json) 是 `[method, params, expected]` 三元组列表。对象是精确结果，字符串是错误码。请求顺序发送。只断言隔离协议行为，绝不让夹具触碰宿主桌面。
 
@@ -35,7 +35,7 @@ cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test de
 
 它比较能力与状态，在两个夹具窗口间切换前台，验证激活动作及视觉启动处理。无头合成器不是内核沙箱；这些测试绝不打开真实 `/dev/uinput` 或派发宿主输入。
 
-打包版 Host 变体需要通过 `DSH_CUA_TEST_PLUGIN` 指定绝对路径的已装配 `0.4.0-alpha.1` 插件目录。Nix 定义仍描述旧布局，不会自动装配。在目标桌面版中实际运行前，打包行为仍未验证。
+打包版 Host 变体需要通过 `DSH_CUA_TEST_PLUGIN` 指定绝对路径的已装配 `0.4.0-alpha.2` 插件目录。Nix 定义仍描述旧布局，不会自动装配。在目标桌面版中实际运行前，打包行为仍未验证。
 
 ```sh
 DSH_CUA_TEST_PLUGIN=/absolute/plugin cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test desktop_private -- --ignored --nocapture
@@ -55,5 +55,5 @@ cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test um
 
 1. 确定版本、可丢弃的图形 VM、测试数据、风险和回退步骤。不要使用个人账户或凭据。
 2. 用户安装包并亲自操作所有系统提示。记录 DSH/提供方/合成器版本、输出布局、缩放、能力及 Portal 是否可用。
-3. 对照[提供方参考](../../src/cua-linux/README.zh.md)检查 AT-SPI 与尽力而为的视觉发现、带路由选择、启动、拒绝、捕获、激活、输入门槛、撤销、设置 UI 和清理。覆盖归一化坐标、相对 `moveBy` 及批准触发的激活、多输出、混合缩放、取消、不支持的焦点后端，以及共享 `computer-use` 技能出现与卸载。
+3. 对照[提供方参考](../../src/cua-linux/README.zh.md)检查 AT-SPI 与尽力而为的视觉发现、带路由选择、启动、拒绝、捕获、激活、输入门槛、撤销、设置 UI 和清理。覆盖归一化坐标、相对 `moveBy` 及批准触发的激活、多输出、混合缩放、取消、不支持的焦点后端，以及共享 `computer-use` 技能以预期的 API/Linux 指导与可选行为规范出现、按 `progressiveDisclosure` 与 `offerSkill` 模式工作并卸载。
 4. 分别报告无头、VM 和硬件结果。跳过的或仅桌面可测的检查应标为未验证；单元测试及受控 Host 测试不是真实桌面验收。

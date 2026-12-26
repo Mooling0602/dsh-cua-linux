@@ -15,8 +15,8 @@
   en: 8ee204b4021505b9
   zh: 67040b79fcd9643b
 /mooling0602-dsh-cua-linux/setup-and-configuration:
-  en: 26b31b2bd7c8875d
-  zh: 797f470cf797521d
+  en: cc92cf4be824e3bb
+  zh: 921d4d8e569fa926
 /mooling0602-dsh-cua-linux/interface-semantics:
   en: 13ff5154e3ed57cf
   zh: b6a976028b104068
@@ -30,8 +30,8 @@
   en: 9503af3edab8fad8
   zh: d63373178777da02
 /mooling0602-dsh-cua-linux/interaction-rules:
-  en: a9cf44aa2489e842
-  zh: c34b7b2f106ca5b5
+  en: 64503fd51000d05d
+  zh: 17607fac4e6207c2
 /mooling0602-dsh-cua-linux/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -39,17 +39,17 @@
   en: ab7cba4a42334ab9
   zh: f77cd9d84624b6c2
 /mooling0602-dsh-cua-linux/model-experience/native-application-operations/what-the-model-sees:
-  en: 660e6279de5dddbf
-  zh: 162a910dc9ab239b
+  en: eabb99e6f86e362c
+  zh: 9491374a6496da62
 /mooling0602-dsh-cua-linux/model-experience/native-application-operations/token-effect:
-  en: 0cf1f29b76286d38
-  zh: 3850907a6d52cbdf
+  en: 0372ba2c98db126c
+  zh: 15b195efc7937bca
 /mooling0602-dsh-cua-linux/model-experience/native-application-operations/kv-cache-effect:
   en: 00b4eb0fd0d9aec8
   zh: 8136965c41afaa9e
 /mooling0602-dsh-cua-linux/known-limitations-and-deferred-work:
-  en: 3686ba44a6017648
-  zh: 35d4c186c81966f1
+  en: 90b55bb80711396b
+  zh: 11c6245893393130
 /mooling0602-dsh-cua-linux/known-limitations-and-deferred-work/dev-note:
   en: 0a1253c6f7b5e8b9
   zh: 9f56528562c7c914

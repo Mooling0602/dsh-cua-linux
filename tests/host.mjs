@@ -136,6 +136,8 @@ try {
   }
   await ctx.plugin((await load('dsh-sandbox-local')).default)
   await ctx.plugin((await load('dsh-sandbox-policy')).default, { workspaceRoot: home, mode: 'danger-full-access' })
+  await ctx.plugin((await load('dsh-skill')).default)
+  await ctx.plugin(await load('dsh-tool-skill'))
   provider = await ctx.plugin(plugin, {
     helperPath: helper,
     agentPreset: false,
@@ -378,7 +380,7 @@ try {
   // Default program preset: shared CUA owns cua_run_code and the cua object.
   provider = await ctx.plugin(plugin, {
     helperPath: helper,
-    offerSkill: false,
+    offerSkill: true,
     requireSystemInputApproval: false,
     indicator: false,
     screenshotTimeoutMs: 5000,
@@ -428,6 +430,32 @@ try {
   const selectors = programLog.filter(row => row.method === 'getApp').map(row => row.params.selector)
   assert.deepEqual(selectors, ['app-run', 'at-spi:app-run', 'visual:app-current-pending'])
   console.log('Program path: official shared binding, object facade and route-qualified selectors passed')
+
+  // Default alpha.2 disclosure: the per-agent prompt only directs the model to
+  // the shared runtime skill, whose content combines shared API guidance, the
+  // Linux platform guidance and the packaged behavioral rules.
+  const disclosureAgent = await ctx.agents.create({ sessionId: 'cua-linux-host-disclosure' })
+  try {
+    assert.equal(ctx.tools.get('skill', disclosureAgent.agent)?.name, 'skill')
+    const assembly = await ctx.systemPrompt.assemble({ scope: disclosureAgent.agent })
+    const prompt = assembly.sections.find(section => section.name === 'computer-use:dsh-cua')?.text ?? ''
+    assert.match(prompt, /^Use cua_run_code \(with preinstalled global cua\) to observe and operate native applications\./)
+    assert.match(prompt, /before calling cua_run_code, you MUST call skill\(\{ name: "computer-use" \}\) to load them\./)
+    assert.doesNotMatch(prompt, /Linux: this provider targets only the Current Desktop/)
+    assert.doesNotMatch(prompt, /CuaAppInfo =/)
+    const skills = await ctx.skills.list({ scope: disclosureAgent.agent })
+    assert.equal(skills.length, 1)
+    assert.equal(skills[0].name, 'computer-use')
+    assert.equal(skills[0].provider, 'dsh-cua')
+    assert.deepEqual(skills[0].invocation, { modelInvocable: true, userInvocable: true })
+    const skill = await ctx.skills.get('computer-use', { scope: disclosureAgent.agent })
+    assert.match(skill.content, /^# CUA API reference and platform rules\n\nLinux: this provider targets only the Current Desktop/)
+    assert.match(skill.content, /gdbus call --session --dest org\.a11y\.Bus/)
+    assert.match(skill.content, /Part 1 — Minimize disturbance to the user/)
+  } finally {
+    await disclosureAgent.dispose()
+  }
+  console.log('Progressive disclosure: per-agent prompt delegation and Linux skill content passed')
 } finally {
   if (provider) await provider.dispose().catch(() => {})
   if (ctx) await ctx.fiber.dispose().catch(() => {})

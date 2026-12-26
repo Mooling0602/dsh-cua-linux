@@ -22,6 +22,8 @@ assert.equal(plugin.name, 'cua-linux')
 assert.deepEqual(plugin.inject, ['computerUse', 'tools', 'systemPrompt', 'subprocess', 'agents'])
 assert.equal(plugin.Config({}).offerSkill, true)
 assert.equal(plugin.Config({ offerSkill: false }).offerSkill, false)
+assert.equal(plugin.Config({}).progressiveDisclosure, true)
+assert.equal(plugin.Config({ progressiveDisclosure: false }).progressiveDisclosure, false)
 assert.equal(plugin.Config({}).agentPreset, 'ptc')
 assert.equal(plugin.Config({}).simulateUserInput, false)
 assert.equal(plugin.Config({}).blockSystemInput, undefined)
@@ -99,15 +101,21 @@ const ComputerUseRegistry = (await load('dsh-computer-use')).default
 const Subprocess = (await load('dsh-subprocess')).default
 const SkillRegistry = (await load('dsh-skill')).default
 
-async function host(config) {
+async function host(config, { skillTool = false } = {}) {
   const ctx = new Context()
   await testkit.mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await testkit.mountAgentLoopTestHarness(ctx)
   await ctx.plugin(ComputerUseRegistry)
   await ctx.plugin(Subprocess, [])
   await ctx.plugin(SkillRegistry)
+  if (skillTool) await ctx.plugin(await load('dsh-tool-skill'))
   const entry = await ctx.plugin(plugin, config)
   return { ctx, entry }
+}
+
+const cuaPrompt = async ctx => {
+  const assembly = await ctx.systemPrompt.assemble()
+  return assembly.sections.find(section => section.name === 'computer-use:dsh-cua')?.text ?? ''
 }
 
 const enabled = await host({})
@@ -136,4 +144,89 @@ try {
   await disabled.ctx.fiber.dispose()
 }
 
-console.log('Host seam: config, official guidance, shared skill and withdrawal passed')
+// 0.4.0-alpha.2 progressive disclosure: with a model-visible shared skill tool,
+// the prompt points to the shared skill while its provider supplies the full
+// Linux API/platform guidance and optional packaged rules on demand.
+const progressive = await host({ agentPreset: false }, { skillTool: true })
+try {
+  const prompt = await cuaPrompt(progressive.ctx)
+  assert.match(prompt, /^Use cua to observe and operate native applications\./)
+  assert.match(prompt, /before using cua, you MUST call skill\(\{ name: "computer-use" \}\)/)
+  assert.doesNotMatch(prompt, /Linux: this provider targets only the Current Desktop/)
+  assert.doesNotMatch(prompt, /Computer Use actions have four levels of disruption/)
+  assert.equal(progressive.ctx.tools.get('cua')?.name, 'cua')
+  assert.equal(progressive.ctx.tools.get('skill')?.name, 'skill')
+  const skills = await progressive.ctx.skills.list()
+  assert.equal(skills.length, 1)
+  assert.equal(skills[0].name, 'computer-use')
+  assert.equal(skills[0].provider, 'dsh-cua')
+  assert.deepEqual(skills[0].invocation, { modelInvocable: true, userInvocable: true })
+  const skill = await progressive.ctx.skills.get('computer-use')
+  assert.match(skill.content, /^# CUA API reference and platform rules\n\nLinux: this provider targets only the Current Desktop/)
+  assert.match(skill.content, /Computer Use actions have four levels of disruption/)
+  assert.match(skill.content, /gdbus call --session --dest org\.a11y\.Bus/)
+  assert.match(skill.content, /useSystemInput: true on every supported call/)
+  assert.match(skill.content, /Part 1 — Minimize disturbance to the user/)
+} finally {
+  await progressive.entry.dispose()
+  assert.deepEqual(await progressive.ctx.skills.list(), [])
+  await progressive.ctx.fiber.dispose()
+}
+
+// offerSkill:false removes only the packaged behavioral rules; the API-only
+// shared skill remains model-invocable and carries the Linux guidance.
+const apiOnly = await host({ agentPreset: false, offerSkill: false }, { skillTool: true })
+try {
+  const prompt = await cuaPrompt(apiOnly.ctx)
+  assert.match(prompt, /^Use cua to observe and operate native applications\./)
+  assert.match(prompt, /before using cua, you MUST call skill\(\{ name: "computer-use" \}\)/)
+  const skills = await apiOnly.ctx.skills.list()
+  assert.equal(skills.length, 1)
+  assert.equal(skills[0].name, 'computer-use')
+  assert.equal(skills[0].provider, 'dsh-cua')
+  assert.deepEqual(skills[0].invocation, { modelInvocable: true, userInvocable: false })
+  const skill = await apiOnly.ctx.skills.get('computer-use')
+  assert.match(skill.content, /^Linux: this provider targets only the Current Desktop/)
+  assert.match(skill.content, /gdbus call --session --dest org\.a11y\.Bus/)
+  assert.doesNotMatch(skill.content, /^# Acting on the user’s computer/m)
+  assert.doesNotMatch(skill.content, /Part 1 — Minimize disturbance to the user/)
+} finally {
+  await apiOnly.entry.dispose()
+  assert.deepEqual(await apiOnly.ctx.skills.list(), [])
+  await apiOnly.ctx.fiber.dispose()
+}
+
+// Explicit opt-out restores the full inline guidance; offerSkill then controls
+// the ordinary rules-only shared skill as before.
+const inline = await host({ agentPreset: false, progressiveDisclosure: false }, { skillTool: true })
+try {
+  const prompt = await cuaPrompt(inline.ctx)
+  assert.match(prompt, /^Linux: this provider targets only the Current Desktop/)
+  assert.match(prompt, /Computer Use actions have four levels of disruption/)
+  assert.match(prompt, /gdbus call --session --dest org\.a11y\.Bus/)
+  assert.match(prompt, /useSystemInput: true on every supported call/)
+  assert.match(prompt, /This is the raw cua operation interface/)
+  assert.doesNotMatch(prompt, /NOT in this prompt/)
+  const skill = await inline.ctx.skills.get('computer-use')
+  assert.match(skill.content, /^# Acting on the user’s computer/)
+  assert.doesNotMatch(skill.content, /Linux: this provider targets only the Current Desktop/)
+} finally {
+  await inline.entry.dispose()
+  await inline.ctx.fiber.dispose()
+}
+
+// Without the shared skill tool, progressive disclosure is ineligible and the
+// executor falls back to the complete inline guidance.
+const fallback = await host({ agentPreset: false })
+try {
+  const prompt = await cuaPrompt(fallback.ctx)
+  assert.match(prompt, /^Linux: this provider targets only the Current Desktop/)
+  assert.match(prompt, /Computer Use actions have four levels of disruption/)
+  assert.match(prompt, /This is the raw cua operation interface/)
+  assert.doesNotMatch(prompt, /NOT in this prompt/)
+} finally {
+  await fallback.entry.dispose()
+  await fallback.ctx.fiber.dispose()
+}
+
+console.log('Host seam: config, official guidance, progressive skill disclosure, API-only mode, inline fallback and withdrawal passed')

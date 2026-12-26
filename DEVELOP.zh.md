@@ -6,7 +6,7 @@
 
 ## 从源码构建
 
-在仓库根目录运行命令。提供方包位于 [src/cua-linux](src/cua-linux/)。需要 C 链接器、带 Cargo 的稳定 Rust、rustfmt、Clippy、Node.js 24 与 TypeScript 6.0.3。开发使用 Rust 1.99 和 Node 24.22.3，以及已发布的 `0.4.0-alpha.1` 共享包；这些是观察到的版本，不是最低版本要求。
+在仓库根目录运行命令。提供方包位于 [src/cua-linux](src/cua-linux/)。需要 C 链接器、带 Cargo 的稳定 Rust、rustfmt、Clippy、Node.js 24 与 TypeScript 6.0.3。开发使用 Rust 1.99 和 Node 24.22.3，以及已发布的 `0.4.0-alpha.2` 共享包；这些是观察到的版本，不是最低版本要求。
 
 - 从该包或祖先目录解析 [package.json](src/cua-linux/package.json) 中声明的依赖和 Host peer。提供 Node 类型声明和本地 TypeScript 编译器。仓库没有根 npm 工程。
 - 将 [Cargo.lock](src/cua-linux/Cargo.lock) 保持在 manifest 旁边。离线工作前缓存依赖。使用 Nix 时，`nix run .#typescript --` 提供固定版本的编译器。该 flake 不是可工作的 Desktop 打包构建。
@@ -31,7 +31,9 @@ node tests/native-contract.mjs src/cua-linux/target/debug/dsh-cua-atspi --pendin
 npx --no-install tsc -p src/cua-linux/tsconfig.json --noEmit
 ```
 
-Host 检查的参数须为绝对路径且受信任的[已装配包](docs/compatibility.zh.md#package-contents)，其自身或祖先 `node_modules` 能解析声明的 `0.4.0-alpha.1` 依赖，包括匹配的 `@deepseek-ai/dsh-cua`。修改 TypeScript 或原生源码后要重新构建它。不要传入源码检出目录或裸可执行文件。
+Host 检查的参数须为绝对路径且受信任的[已装配包](docs/compatibility.zh.md#package-contents)，其自身或祖先 `node_modules` 能解析声明的 `0.4.0-alpha.2` 依赖，包括匹配的 `@deepseek-ai/dsh-cua`。修改 TypeScript 或原生源码后要重新构建它。不要传入源码检出目录或裸可执行文件。
+
+Seam 与 Host 检查还会挂载匹配版本的 Host 包 `@deepseek-ai/dsh-skill` 和 `@deepseek-ai/dsh-tool-skill` 以验证按需披露；二者都不是提供方的 peer 依赖。
 
 ```sh
 node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"
@@ -48,7 +50,7 @@ node --expose-internals tests/host.mjs "${PLUGIN_DIR:?}"
 
 [src/index.ts](src/cua-linux/src/index.ts) 校验配置并调用共享 `installCua`，传入 Linux 能力、指导、共享权限参数和通道工厂。共享 CUA 拥有应用与系统输入决策、日志、截图接纳和附件。Rust 返回 PNG 数据、尺寸、原生边界、窗口 ID 和坐标空间；两个 Linux 层都不构造模型内容块。提供方在注册前拒绝 `simulateUserInput: true`，因为 Linux 没有模拟用户输入的活动追踪。共享 0.4 默认允许系统输入请求、在默认设置下要求首次批准，并且仍然要求每个调用显式传入 `useSystemInput: true`；Linux 不增加绕过。
 
-提供方直接使用共享工具 schema 和程序对象，不对任何一方包装或拦截。不安装自定义 raw/program 兼容层、私有 schema 信封或 Linux 专属技能。[src/guidance.ts](src/cua-linux/src/guidance.ts) 将共享 Computer Use 指导与当前桌面事实组合，并导出 `PLATFORM_GUIDANCE`、`linuxGuidance`、`GUIDANCE` 与 `PROGRAM_GUIDANCE`。共享 Host 代码将截图像素或 `normalized: true` 比例解析为窗口坐标点，直接转发有符号的相对 `moveBy` 位移，并按当前策略加入系统输入指导。`offerSkill` 只控制共享 `computer-use` 技能；Linux 设置与启动策略内联在指导中。`screenshotTimeoutMs` 默认 30 秒，创建通道时受 `timeoutMs` 上限约束。`indicator` 控制可选的指示器 helper。`saveScreenCaptureAuthorization` 只控制视觉显示器捕获的私有 Portal 令牌保存。Driver 不选择启用共享按住输入状态，因此不提供按住输入提醒或按住输入查询/释放方法。
+提供方直接使用共享工具 schema 和程序对象，不对任何一方包装或拦截。不安装自定义 raw/program 兼容层、私有 schema 信封或 Linux 专属技能。[src/guidance.ts](src/cua-linux/src/guidance.ts) 将共享 Computer Use 指导与当前桌面事实组合，并导出 `PLATFORM_GUIDANCE`、`linuxGuidance`、`GUIDANCE` 与 `PROGRAM_GUIDANCE`。共享 Host 代码将截图像素或 `normalized: true` 比例解析为窗口坐标点，直接转发有符号的相对 `moveBy` 位移，并按当前策略加入系统输入指导。共享 `progressiveDisclosure` 默认为 `true`：技能注册表和模型可见的 `skill` 工具可用时，共享 CUA 通过共享 `computer-use` 技能提供完整 API 与 Linux 指导（`offerSkill` 为 `true` 时还包含随包行为规范），系统提示词只保留加载指令。`offerSkill: false` 时，该技能仍可被模型调用，但只包含 API 与 Linux 指导；禁用按需披露或条件不满足时，改为内联完整指导。Linux 不注册自己的技能。`screenshotTimeoutMs` 默认 30 秒，创建通道时受 `timeoutMs` 上限约束。`indicator` 控制可选的指示器 helper。`saveScreenCaptureAuthorization` 只控制视觉显示器捕获的私有 Portal 令牌保存。Driver 不选择启用共享按住输入状态，因此不提供按住输入提醒或按住输入查询/释放方法。
 
 `CAPABILITIES` 宣告 Linux 支持的官方共享方法名：`activate`、`click`、`findApps`、`getActionSchema`、`getApp`、`getCapabilities`、`getState`、`invoke`、`launchApp`、`listActions`、`listApps`、`listWindows`、`mouseMove`、`performAction`、`pressKey`、`screenshot`、`sendKeyEvent`、`setValue` 和 `toggleMouse`。它不宣告 `show`、`setInteraction`、`typeText`、`paste`、`scroll`、`drag` 或 `selectText`。方法由共享执行器与 Rust driver 分发；不支持的操作会失败，而不会静默模拟。
 

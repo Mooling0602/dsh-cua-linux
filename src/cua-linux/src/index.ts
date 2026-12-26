@@ -30,7 +30,7 @@ const CAPABILITIES: CuaStartupCapabilities = {
   coordinateSpace: 'screenshot-pixels',
 }
 
-/** Current Desktop settings alongside the shared CUA operation bounds. */
+/** Current Desktop settings alongside the shared CUA operation, disclosure and runtime bounds. */
 export interface Config extends CuaConfig {
   /** Enables the optional indicator helper. Its failures never change an operation result. */
   indicator: boolean

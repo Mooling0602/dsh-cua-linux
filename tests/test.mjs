@@ -9,9 +9,9 @@ const dir = process.argv[2]
 const local = createRequire(join(dir, 'package.json'))
 const pkg = local('./package.json')
 const peer = '@deepseek-ai/dsh-cua'
-assert.equal(pkg.version, '0.4.0-alpha.1')
-assert.equal(pkg.engines?.dsh, '^0.4.0-alpha.1')
-assert.equal(pkg.dependencies[peer], '0.4.0-alpha.1')
+assert.equal(pkg.version, '0.4.0-alpha.2')
+assert.equal(pkg.engines?.dsh, '^0.4.0-alpha.2')
+assert.equal(pkg.dependencies[peer], '0.4.0-alpha.2')
 assert.equal(local(`${peer}/package.json`).version, pkg.dependencies[peer])
 for (const [name, version] of Object.entries(pkg.peerDependencies)) {
   if (name.startsWith('@deepseek-ai/dsh-')) {
@@ -27,12 +27,14 @@ assert.deepEqual(plugin.inject, ['computerUse', 'tools', 'systemPrompt', 'subpro
 const defaults = plugin.Config({})
 assert.equal(defaults.agentPreset, 'ptc')
 assert.equal(defaults.offerSkill, true)
+assert.equal(defaults.progressiveDisclosure, true)
 assert.equal(defaults.simulateUserInput, false)
 assert.equal(defaults.requireSystemInputApproval, true)
 assert.equal(defaults.approvalTimeoutMs, 30_000)
 assert.equal(defaults.blockSystemInput, undefined)
 assert.equal(plugin.Config({ simulateUserInput: true }).simulateUserInput, true)
 assert.equal(plugin.Config({ offerSkill: false }).offerSkill, false)
+assert.equal(plugin.Config({ progressiveDisclosure: false }).progressiveDisclosure, false)
 assert(!('capture' in plugin.Config.dict))
 assert.equal(defaults.screenshotTimeoutMs, 30_000)
 assert.equal(plugin.Config({ screenshotTimeoutMs: 7500 }).screenshotTimeoutMs, 7500)
@@ -42,7 +44,7 @@ assert.equal(defaults.saveScreenCaptureAuthorization, false)
 assert.equal(plugin.Config({ saveScreenCaptureAuthorization: true }).saveScreenCaptureAuthorization, true)
 assert(!('virtualScreen' in plugin.Config.dict))
 for (const bad of [{ screenshotTimeoutMs: 0 }, { indicator: 'off' },
-  { saveScreenCaptureAuthorization: 'yes' }, { simulateUserInput: 'yes' }]) {
+  { saveScreenCaptureAuthorization: 'yes' }, { simulateUserInput: 'yes' }, { progressiveDisclosure: 'yes' }]) {
   assert.throws(() => plugin.Config(bad))
 }
 const preferenceCopy = {

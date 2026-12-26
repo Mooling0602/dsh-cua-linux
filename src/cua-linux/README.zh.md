@@ -22,7 +22,7 @@ kind: "package-reference"
 <a id="setup"></a>
 ## 运行条件与配置
 
-提供方仅面向 Linux x86_64 或 aarch64 上的 DSH `0.4.0-alpha.1`，并声明 `engines.dsh: ^0.4.0-alpha.1`。它不保留面向更早 DSH 版本的兼容层。保持包目录及其声明的 peer 依赖对 Host 可用。源码位于 [src](src/)，原生代码位于 [native](native/)，TypeScript 构建输出 `lib/index.js`，类型声明位于 `lib/types/`。解析声明的依赖后，在仓库根目录运行 `npx --no-install tsc -p src/cua-linux/tsconfig.json`；Rust helper 使用 `cargo build --manifest-path src/cua-linux/Cargo.toml --locked` 构建。
+提供方仅面向 Linux x86_64 或 aarch64 上的 DSH `0.4.0-alpha.2`，并声明 `engines.dsh: ^0.4.0-alpha.2`。它不保留面向更早 DSH 版本的兼容层。保持包目录及其声明的 peer 依赖对 Host 可用。源码位于 [src](src/)，原生代码位于 [native](native/)，TypeScript 构建输出 `lib/index.js`，类型声明位于 `lib/types/`。解析声明的依赖后，在仓库根目录运行 `npx --no-install tsc -p src/cua-linux/tsconfig.json`；Rust helper 使用 `cargo build --manifest-path src/cua-linux/Cargo.toml --locked` 构建。
 
 此源码树不随包附带已构建的 helper。请将 `bin/dsh-cua-atspi` 安装在 `lib/` 旁；默认 helper 路径是同级 `bin/dsh-cua-atspi` 可执行文件。可选的指示器 helper `bin/dsh-cua-ui` 也会在其旁边查找。如需使用另一个受信任的 helper，可将 `helperPath` 设为它的绝对路径。Nix driver 与 provider 定义仍描述旧的源码布局，不是当前可用的安装步骤；参见[打包与兼容性](../../docs/compatibility.zh.md)。
 
@@ -43,7 +43,8 @@ kind: "package-reference"
 | `screenshotTimeoutMs` | `30000` | 单次捕获的截止时间，包含用户在 Portal 选择器中花费的时间；创建通道时受 `timeoutMs` 上限约束。 |
 | `helperPath` | 包内 `bin/dsh-cua-atspi` | 原生 helper 可执行文件的绝对路径。相对路径会被拒绝。 |
 | `agentPreset` | `ptc` | 共享 CUA 预设选择。使用默认值时，所选预设可使用原始 `cua` 工具，程序使用 `cua_run_code`。 |
-| `offerSkill` | `true` | 挂载技能注册表时注册共享 `computer-use` 技能。不注册任何 Linux 专属技能。 |
+| `offerSkill` | `true` | 是否在共享 `computer-use` 技能中包含共享包的行为规范。按需披露启用时，设为 `false` 仍提供仅含 API 与 Linux 指导、可被模型调用但不可由用户调用的技能。不注册任何 Linux 专属技能。 |
+| `progressiveDisclosure` | `true` | 使用共享的按需指导：技能注册表已挂载且模型可见 `skill` 工具时，系统提示词只指向共享 `computer-use` 技能，技能内容包含完整 API 与 Linux 指导（`offerSkill` 为 `true` 时还包含随包行为规范）。设为 `false` 或当前作用域无法提供该技能时，恢复完整内联指导。 |
 | `maxElements` / `maxDepth` | `2000` / `25` | 单次读取的默认可访问性遍历限制；共享请求可按调用提高或降低限制。 |
 | `blockSystemInput` / `requireSystemInputApproval` / `approvalTimeoutMs` | 共享 CUA 默认值：未设置 / `true` / `30000` | 共享的显式系统输入控制。不设置 `blockSystemInput` 时允许请求；在默认批准策略下，首次显式请求会询问许可。Linux 不提供额外绕过，每个受支持的显式调用仍然要求 `useSystemInput: true`。 |
 | `simulateUserInput` | `false` | 共享设置只接受 `false`。将其设为 `true` 时，提供方启动会被拒绝，因为 Linux 不提供模拟用户输入的活动追踪；它绝不会被静默忽略。 |
@@ -87,7 +88,7 @@ kind: "package-reference"
 5. 严格 AT-SPI 激活在完整 X11 EWMH 会话中或受支持 Wayland 桌面上公开的 wlroots foreign-toplevel 管理器中确认权威前台状态。它验证精确且无歧义的前台目标，在权威信息不可用或有歧义时失败关闭；单独的 AT-SPI `ACTIVE` 状态不是前台证据。视觉激活会重新匹配保存的标题或应用 ID 提示，发出一次后端请求并报告派发，但不证明焦点。共享 0.4 为带 `moveBy: true` 的 `mouseMove` 批准系统输入时，可能先以所选 `windowId` 调用 `activate`；Linux 随后只激活该可见 AT-SPI 行，若该行缺失或离屏则失败关闭。携带 `windowId` 的视觉激活只接受当前 grant/epoch 的显示窗口 id。无论哪条路由，在依赖先前的树、边界或帧前都需要新鲜观察。
 6. AT-SPI 系统输入在打开 `/dev/uinput` 前验证所选应用与权威前台目标，并在派发前再次验证。视觉输入是全局尽力而为的 `uinput`：键盘输入送到当前拥有焦点的位置，绝对指针动作需要新鲜所选输出帧与可读输出布局，且都不保证留在提示的应用内。坐标是窗口坐标点：共享 Host 将截图像素或 `normalized: true` 比例解析为窗口坐标点，并在原生派发前移除 `normalized`。已退役的 `relative` 坐标标志不属于 0.4 API。带 `moveBy: true` 的 `mouseMove` 改为通过专用相对指针 uinput 设备，向一个所选窗口发送有符号 32 位 `[dx, dy]`。它不需要截图、可访问性树或输出布局；AT-SPI 要求所选窗口是经验证的前台目标，视觉则要求当前绑定的 grant 与 epoch 对应的显示窗口 id。`systemPointerMoved` 只在请求的位移非零时为真；它报告请求的移动，而非最终指针位置。支持的修饰键为 `ctrl`（或 `control`）、`alt`、`shift` 和 `super`；指针按钮为 `left`、`right` 和 `middle`。按住按键或按钮由原生连接拥有，直到匹配的抬起事件；请及时发送并绝不重放不确定的输入。
 7. `typeText` 不被宣告，因为共享 `typeText` 操作没有逐调用的 `useSystemInput` 标志，而当前桌面输入需要它。编辑控件可使用 AT-SPI `setValue`。`paste` 未实现；`scroll`、`drag` 和 `selectText` 不被宣告。`simulateUserInput: true` 在提供方启动时被拒绝，因为 Linux 不模拟用户活动。优先使用已观察到的可访问性动作。`dispatched` 只是派发证据，不是预期效果确认。
-8. 共享指导内联包含 Linux AT-SPI 设置流程与启动策略。不注册任何 Linux 技能。只有 CUA 无法表达的启动选项才允许用户授权的直接 shell 启动；它不绕过应用授权、Portal 提示或系统输入批准，且之后必须重新发现并选择产生的应用。
+8. 不注册任何 Linux 技能。共享 CUA 决定是将 API 参考、Linux AT-SPI 设置流程与启动策略内联，还是通过共享 `computer-use` 技能提供，详见[模型体验](#model-experience)。只有 CUA 无法表达的启动选项才允许用户授权的直接 shell 启动；它不绕过应用授权、Portal 提示或系统输入批准，且之后必须重新发现并选择产生的应用。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -98,11 +99,13 @@ kind: "package-reference"
 
 原始调用使用共享 `{ method, params }` 形状。发现行包含带路由前缀 id、显示名称、`identity` 与 `isRunning`；`getApp` 只接受该 id 并返回 `appHandle`；窗口和元素操作使用对应返回的 ID。程序调用通过 `cua_run_code` 接收共享 `cua` 对象：`await cua.getApp(id)`，随后在返回的 `App` 和 `Window` 对象上调用方法。Linux 不增加 `setInteraction` 方法、mode 选项或 Linux 专属工具与技能。
 
+在默认的 `progressiveDisclosure: true`、已挂载技能注册表且模型可见 `skill` 工具时，共享 CUA 会用一条要求加载共享 `computer-use` 技能的短指令替代系统提示词中的完整 API 与平台指导。Linux 向该技能提供完整指导，不另外注册技能。`offerSkill: true` 时，共享提供方将其与随包行为规范合并；`offerSkill: false` 时，该技能仍可供模型调用但不可供用户调用，且只包含 API 与 Linux 指导。`progressiveDisclosure` 为 `false` 或当前作用域无法披露该共享技能时，改为内联完整指导。
+
 提供方不宣告共享的 `heldInputState` 能力。因此共享 0.4 既不会为 Linux 程序添加可选的按住输入提醒，也不会暴露按住输入查询或释放方法。按住按键和按钮仍由原生连接拥有：请及时发送匹配的抬起事件，并绝不重放不确定的输入。原生连接关闭时会释放它拥有的合成状态；不要依赖程序失败或取消来释放显式按下。可以使用 `inspect(...values)` 显示观察结果。
 
 #### Token 影响
 
-在内存中处理返回的可访问性树和截图。在 CUA 程序中调用 `inspect(...values)` 显示所需文本或图像。截图像素由共享执行器接纳为附件并以图像内容返回；原生 helper 的 base64 载荷不会在模型文本中重复。原始调用与程序调用共享同一提供方观察和输入策略。
+在内存中处理返回的可访问性树和截图。在 CUA 程序中调用 `inspect(...values)` 显示所需文本或图像。截图像素由共享执行器接纳为附件并以图像内容返回；原生 helper 的 base64 载荷不会在模型文本中重复。原始调用与程序调用共享同一提供方观察和输入策略。按需披露会把较长的 API 与 Linux 指导从初始系统提示词中移出，直到模型加载共享技能。
 
 #### KV 缓存影响
 
@@ -112,7 +115,7 @@ kind: "package-reference"
 ## 已知限制与后续工作
 
 - 提供方只支持登录用户的当前桌面。它绝不创建私有合成器、备用桌面、虚拟屏或回退会话。`mode`、`virtualScreen` 和 `preview` 设置不会被接受。
-- AT-SPI 依赖可达的可访问性注册表以及公开其树的应用工具包。Driver 不会自行启用 AT-SPI。用户授权诊断与设置时，遵循共享内联指导；绝不要把缺失总线当作切换路由的许可。
+- AT-SPI 依赖可达的可访问性注册表以及公开其树的应用工具包。Driver 不会自行启用 AT-SPI。用户授权诊断与设置后，应遵循共享指导，无论它从 `computer-use` 技能加载还是以内联形式提供；绝不要把缺失总线当作切换路由的许可。
 - 当前桌面视觉访问刻意保持粗粒度。定位器依赖标题或应用 ID 提示，不是经验证的进程或窗口身份。观察的是一个选定输出；Driver 不证明哪个应用拥有它。完整工作区、输出映射、遮挡与中介保证仍是[桌面支持路线图](../../docs/roadmap.zh.md)中的后续工作。
 - 系统输入需要逐调用显式传入 `useSystemInput: true`、受支持的桌面后端以及操作用户对 `/dev/uinput` 的访问权限。共享 0.4 默认允许请求并应用其批准策略；`simulateUserInput: true` 会被拒绝。AT-SPI 前台验证仅限完整 X11 EWMH 或公开的 wlroots 协议；其他合成器会失败关闭。视觉系统输入是全局的，可能发送到另一个拥有焦点的应用。相对 `moveBy` 同样是全局尽力而为：它不要求截图或布局，其 `systemPointerMoved` 结果不证明指针到达了某个位置或窗口。
 - 提供方不选择启用共享按住输入状态，因此不存在按住输入提醒或按住输入查询/释放 API。显式按下由原生连接拥有，直到匹配的抬起事件或连接释放；不要假设程序失败会自动释放它们。

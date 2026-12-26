@@ -49,11 +49,12 @@ const interfaceAdvice = {
 /**
  * Build Linux policy and platform details for the shared CUA executor.
  * Shared installCua adds common limits and the system-input wrapper appropriate
- * to this connection, so this function does not duplicate that wrapper or the
- * shared computer-use skill.
+ * to this connection, then delivers this guidance inline or through the shared
+ * computer-use skill according to its progressive-disclosure contract. This
+ * function does not duplicate that wrapper, skill or disclosure policy.
  * @param kind - Program environment receiving the instructions.
  * @param systemInput - Whether explicit system input is available in this profile.
- * @returns Model-facing instructions for the configured Linux operations.
+ * @returns Full model-facing instructions for the configured Linux operations.
  */
 export function linuxGuidance(kind: 'raw' | 'standalone', systemInput: boolean): string {
   const inputNotes = systemInput ? enabledInputNotes : disabledInputNotes
