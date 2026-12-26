@@ -98,7 +98,8 @@ src/cua-linux/
     native-runtime.ts           私有 hello 帧与原生通道路由
     node-shims.d.ts             面向离线 TypeScript 的最小 Node 声明
   lib/                          生成的 ESM、源码映射与类型（不提交）
-  locale/{en,zh}.json           提供方元数据与设置文案
+  locale/{en,zh,ja,es,fr,de,ru,pt}.json
+                                八种语言的提供方元数据与设置文案
   Cargo.toml, Cargo.lock        Rust driver 构建
   native/
     main.rs, runtime.rs         JSONL 循环、边界、取消与路由

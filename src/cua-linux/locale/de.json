@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Linux-Backend für die Computernutzung",
+    "description": "Stellt dem Dienst für Computernutzung native Linux-Anwendungs- und Fensterobjekte bereit."
+  },
+  "settings": {
+    "saveScreenCaptureAuthorization": {
+      "title": "Autorisierung zur Bildschirmaufnahme speichern",
+      "description": "Ermöglicht DeepSeek Harness, Authentifizierungstoken für Bildschirmaufnahmen für Agenten wiederzuverwenden, sodass Agenten spätere visuelle Vorgänge ausführen können, ohne erneut die Erlaubnis zum Lesen von Bildschirminhalten anzufordern."
+    }
+  }
+}

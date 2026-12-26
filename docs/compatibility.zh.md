@@ -9,7 +9,7 @@
 为目标 Linux 系统构建。包含：
 
 - [package.json](../src/cua-linux/package.json) 与完整的 `lib/` 输出：`index.js`、`guidance.js`、`native-runtime.js`、它们的源码映射以及 `lib/types/` 下的声明文件。包入口为 `lib/index.js`，声明入口为 `lib/types/index.d.ts`。包是私有的；仅发布源码并不是安装包。
-- 导出的[英文](../src/cua-linux/locale/en.json)与[中文](../src/cua-linux/locale/zh.json)资源，包含插件元数据以及 `saveScreenCaptureAuthorization` 的标题与描述。它们供渲染配置的提供方使用；插件不安装独立技能目录，也不读取 `dshLinux` 捕获设置。
+- [locale](../src/cua-linux/locale/) 下导出的英文（`en`）、中文（`zh`）、日文（`ja`）、西班牙文（`es`）、法文（`fr`）、德文（`de`）、俄文（`ru`）与葡萄牙文（`pt`）资源，包含插件元数据以及 `saveScreenCaptureAuthorization` 的标题与描述。它们供渲染配置的提供方使用；插件不安装独立技能目录，也不读取 `dshLinux` 捕获设置。
 - 可执行的 `bin/dsh-cua-atspi` 与 `bin/dsh-cua-ui` 条目。UI helper 只运行可选的指示器。将两个可执行文件放在一起，或在 driver 旁安排同级 `dsh-cua-ui`。为二者提供相同的运行环境。
 - 一份共享的 `@deepseek-ai/dsh-cua` 模块实例，以及声明的 Host peer/包依赖。重复安装共享包会分裂 CuaAccess 状态。不要仅为运行提供方而附带 npm 开发工具。
 - 包清单包含 `src/` 下的源码，供检查与 `./src/*` 导入；运行时入口仍是 `lib/index.js`。

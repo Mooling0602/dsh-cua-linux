@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Backend de uso de la computadora para Linux",
+    "description": "Proporciona objetos nativos de aplicaciones y ventanas de Linux al servicio de uso de la computadora."
+  },
+  "settings": {
+    "saveScreenCaptureAuthorization": {
+      "title": "Guardar autorización de captura de pantalla",
+      "description": "Permite que DeepSeek Harness reutilice tokens de autenticación de captura de pantalla para los agentes y que estos realicen operaciones visuales posteriores sin solicitar de nuevo permiso para leer el contenido de la pantalla."
+    }
+  }
+}

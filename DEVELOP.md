@@ -98,7 +98,8 @@ src/cua-linux/
     native-runtime.ts           Private hello frame and native channel lifecycle
     node-shims.d.ts             Minimal Node declarations for offline TypeScript
   lib/                          Generated ESM, source maps and types (not committed)
-  locale/{en,zh}.json           Provider metadata and setting copy
+  locale/{en,zh,ja,es,fr,de,ru,pt}.json
+                                Provider metadata and setting copy in eight languages
   Cargo.toml, Cargo.lock        Rust driver build
   native/
     main.rs, runtime.rs         JSONL loop, bounds, cancellation and routing

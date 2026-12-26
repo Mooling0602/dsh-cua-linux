@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Linux Computer Use バックエンド",
+    "description": "Computer Use サービスに Linux ネイティブのアプリケーションおよびウィンドウオブジェクトを提供します。"
+  },
+  "settings": {
+    "saveScreenCaptureAuthorization": {
+      "title": "画面キャプチャの認証を保存",
+      "description": "DeepSeek Harness がエージェント向けに画面キャプチャの認証トークンを再利用し、エージェントが後続の視覚操作で画面内容の読み取り許可を再度求めずに実行できるようにします。"
+    }
+  }
+}
