@@ -1,130 +1,126 @@
 ---
-description: "选择环境和交互方式，配置 Linux 提供方，并通过自动电脑操作控制应用。"
+description: "通过共享 Computer Use 应用与窗口对象操作 Linux 当前桌面的应用。"
 kind: "package-reference"
 ---
 
 # @mooling0602/dsh-cua-linux
 
-[English](README.md) · 简体中文
+[English](README.md) | 中文
 
-本文说明 [package.json](package.json) 所声明 DSH 版本中 `cua` 和 `cua_run_code` 的 Linux 选项与行为。首次使用见[开始使用](../../README.zh.md#开始使用)，桌面版集成见[打包与兼容性](../../docs/compatibility.zh.md)。
+## 概述
 
-## 选择交互方式
+本包通过共享 `@deepseek-ai/dsh-cua` 执行器安装 Linux Computer Use 提供方。它只面向登录用户的**当前桌面**，并暴露标准的 `cua` 原始操作与 `cua_run_code` 程序对象。发现接口返回的应用选择器带有路由前缀：`at-spi:` 选择严格的 AT-SPI 应用，`visual:` 选择一个刻意保持尽力而为语义的标题或应用 ID 定位器，对应一个用户选定的输出。应用访问、系统输入批准、观察和原生派发彼此独立。本页说明 Linux 的行为；授权、工具注册、日志和对象外观由共享包拥有。
 
-分别选择 `mode` 和 `interaction`。前者指定操作环境，而不是显示器或工作区。需要识别应用或操作具体控件时，优先选择 AT-SPI。
+## 目录
 
-| `mode` | `interaction` | 目标和观察内容 | 输入范围 |
-| --- | --- | --- | --- |
-| `current` | `at-spi` | 无障碍应用及其元素树。Portal 捕获用户所选的窗口，但不证明其归属。 | 元素动作及核验前台后的系统按键。不支持坐标指针输入。 |
-| `current` | `visual` | 按标题或应用 ID 尽力定位。图像覆盖**用户所选的整个显示输出**，不是指定窗口。 | 全局系统输入。按键发给当前焦点，点击可能落到其他应用上。 |
-| `virtual` | `at-spi` | 私有总线上的无障碍应用，可捕获私有窗口。 | 元素动作及私有键盘和指针。 |
-| `virtual` | `visual` | 经核验的私有进程和窗口，包括没有无障碍树的应用。 | 私有键盘和指针。不合成无障碍元素。 |
+- [运行条件与配置](#setup)
+- [接口语义](#interface-semantics)
+- [交互规范](#interaction-rules)
+- [模型体验](#model-experience)
+- [已知限制与后续工作](#known-limitations-and-deferred-work)
 
-操作前检查 `cua.getCapabilities()`。列出的方法、键盘作用域、无障碍、`screenRecording` 和系统输入标志表示可用能力，不代表已授权或所有目标都支持。`sessionLocked` 为真时停止；状态未知时先确认会话已解锁。失败后不要自动切换环境或改用保证更弱的交互方式。
+<a id="setup"></a>
+## 运行条件与配置
 
-## 配置
+提供方仅面向 Linux x86_64 或 aarch64 上的 DSH `0.4.0-alpha.1`，并声明 `engines.dsh: ^0.4.0-alpha.1`。它不保留面向更早 DSH 版本的兼容层。保持包目录及其声明的 peer 依赖对 Host 可用。源码位于 [src](src/)，原生代码位于 [native](native/)，TypeScript 构建输出 `lib/index.js`，类型声明位于 `lib/types/`。解析声明的依赖后，在仓库根目录运行 `npx --no-install tsc -p src/cua-linux/tsconfig.json`；Rust helper 使用 `cargo build --manifest-path src/cua-linux/Cargo.toml --locked` 构建。
 
-在 `cua-linux` 条目的 `config` 下设置以下字段。示例展示 Linux 专属字段的默认值。
+此源码树不随包附带已构建的 helper。请将 `bin/dsh-cua-atspi` 安装在 `lib/` 旁；默认 helper 路径是同级 `bin/dsh-cua-atspi` 可执行文件。可选的指示器 helper `bin/dsh-cua-ui` 也会在其旁边查找。如需使用另一个受信任的 helper，可将 `helperPath` 设为它的绝对路径。Nix driver 与 provider 定义仍描述旧的源码布局，不是当前可用的安装步骤；参见[打包与兼容性](../../docs/compatibility.zh.md)。
+
+通过 `cua-linux` 条目配置提供方。所有字段都是可选的：
 
 ```yaml
-config:
-  indicator: true
-  preview: true
-  saveScreenCaptureAuthorization: false
-  virtualScreen:
-    width: 1280
-    height: 720
+- id: cua-linux
+  config:
+    indicator: true
+    saveScreenCaptureAuthorization: false
+    screenshotTimeoutMs: 30000
 ```
 
-| 字段 | 作用与限制 |
-| --- | --- |
-| `virtualScreen.width`、`virtualScreen.height` | 输出像素尺寸。各项须为 1 到 16384 的整数，总像素数不得超过 40,000,000。虚拟屏只有这两个尺寸选项。 |
-| `preview` | 在宿主上显示普通可调整大小的窗口。首次显示时请求浮动放置，布局由宿主合成器决定。 |
-| `indicator` | 启用可选的[视觉反馈](#视觉反馈)。关闭它不会禁用输入。 |
-| `saveScreenCaptureAuthorization` | 在带 Linux 设置界面的构建中，对应**偏好设置 → 保存屏幕捕获授权**。控制 [Portal 授权复用](#portal-授权)，不控制应用或输入批准。 |
-| `helperPath` | 默认为相对编译后入口的包内 `../bin/dsh-cua-atspi`。覆盖时必须指定匹配驱动的绝对路径。 |
-| `screenshotTimeoutMs` | 默认为 `30000`，上限为 `timeoutMs`。包含用户选择捕获源的时间。 |
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `indicator` | `true` | 启用可选的 layer-shell 指示器 helper。它只提供尽力而为的反馈；其失败绝不会取消或改变操作。 |
+| `saveScreenCaptureAuthorization` | `false` | 允许 driver 在私有本地状态中保存 Portal 的不透明显示器恢复令牌，供后续视觉捕获复用。它不会绕过选择器，也不会授权输入。 |
+| `screenshotTimeoutMs` | `30000` | 单次捕获的截止时间，包含用户在 Portal 选择器中花费的时间；创建通道时受 `timeoutMs` 上限约束。 |
+| `helperPath` | 包内 `bin/dsh-cua-atspi` | 原生 helper 可执行文件的绝对路径。相对路径会被拒绝。 |
+| `agentPreset` | `ptc` | 共享 CUA 预设选择。使用默认值时，所选预设可使用原始 `cua` 工具，程序使用 `cua_run_code`。 |
+| `offerSkill` | `true` | 挂载技能注册表时注册共享 `computer-use` 技能。不注册任何 Linux 专属技能。 |
+| `maxElements` / `maxDepth` | `2000` / `25` | 单次读取的默认可访问性遍历限制；共享请求可按调用提高或降低限制。 |
+| `blockSystemInput` / `requireSystemInputApproval` / `approvalTimeoutMs` | 共享 CUA 默认值：未设置 / `true` / `30000` | 共享的显式系统输入控制。不设置 `blockSystemInput` 时允许请求；在默认批准策略下，首次显式请求会询问许可。Linux 不提供额外绕过，每个受支持的显式调用仍然要求 `useSystemInput: true`。 |
+| `simulateUserInput` | `false` | 共享设置只接受 `false`。将其设为 `true` 时，提供方启动会被拒绝，因为 Linux 不提供模拟用户输入的活动追踪；它绝不会被静默忽略。 |
 
-共享 CUA 字段保持原有语义。`approvalTimeoutMs` 控制授权询问的时限，而非原生操作时限。`screenshotTarget` 限制交付图像的大小，不改变桌面的逻辑尺寸。工具呈现与技能见[模型体验](#模型体验)。
+其他 `CuaConfig` 字段使用共享包的默认值和校验。Driver 只接受当前桌面会话环境；它不读取 `mode`、`virtualScreen` 或 `preview` 设置。
 
-## 发现、授权与启动
+<a id="interface-semantics"></a>
+## 接口语义
 
-`cua.listApps()` 和 `cua.getState().apps` 列出可观察的运行目标。严格绑定的实例按进程和环境去重，各种绑定共用进程生命周期内的 `id`。当前桌面视觉条目使用原始窗口标题，标题为空时使用应用 ID。其 `id` 是临时定位符，不是 PID 或持久窗口标识。名称不带屏幕或交互方式后缀。
+### 应用发现
 
-`cua.findApps(query)` 还会列出尚未按运行中的可执行文件或名称匹配到的安装项。传 `null` 或空字符串可列出全部条目。未运行条目标为 `isRunning: false` 和 `identity: null`。原样使用返回的 `id`；适用时用返回的 `identity` 或 PID 字符串消除歧义。唯一的原始标题或应用 ID 也能选中当前桌面视觉定位项。图标仅供展示。
+`cua.listApps()` 返回正在运行且可访问的应用，以及当前桌面的新鲜视觉定位器。AT-SPI 行的 `id` 与 `identity` 均带 `at-spi:` 前缀；视觉行的值带 `visual:` 前缀。视觉定位器根据当前标题或应用 ID 提示生成，不是持久的进程或窗口身份。`cua.getState().apps` 来自 `listApps()`。
 
-| 程序调用 | 原始方法和必填 `params` |
-| --- | --- |
-| `cua.getApp(selector, { mode, interaction })` | `getApp` → `{ selector, mode, interaction }` |
-| `app.launch({ mode, interaction })` | `launchApp` → `{ appHandle, mode, interaction }` |
-| `app.setInteraction(interaction)` | `setInteraction` → `{ appHandle, interaction }` |
+`cua.findApps(query)` 返回相同的运行中行，再加上尚未由运行中应用表示的已安装桌面条目。每个空闲的已安装条目会出现两次，一次带 `at-spi:` id，一次带 `visual:` id；空闲行具有 `identity: null` 与 `isRunning: false`。查询对显示名称做不区分大小写的字面子串匹配。`""` 与 `null` 列出所有候选。非空查询必须包含非空白字符，并受 `maxAppMatches` 上限约束；匹配过多时失败，而不是截断。发现操作绝不会启动应用或请求授权。
 
-选择选项缺失、非法或多余时，在授权或启动前报错。运行中的匹配项只在另一环境时返回 `APP_MODE_MISMATCH`；多个匹配项返回 `AMBIGUOUS_APP`；缺少所需绑定时返回 `INTERACTION_UNAVAILABLE`。
+应将每个返回的 `id` 视为不透明值并原样传递。标签、标题、应用名称和图标都只是展示或路由提示。视觉 id 可能随着窗口变化而消失或改变含义，而 AT-SPI id 命名当前会话中发现的该可访问应用。
 
-`getApp` 通过 DSH 请求应用访问权。Linux 将应用授权标为 `persistable: false`，不要依赖跨连接记住的允许决定。选择应用不会读取元素树、激活窗口、选择显示器或批准系统输入。被拒绝或撤销授权后停止操作该应用，丢弃受影响的句柄，再次申请前先取得明确许可。
+### 应用与窗口选择
 
-如果只匹配到未运行的安装项，通常会在授权后由 `getApp` 自动完成启动，返回已进入运行状态的同一句柄。当前桌面启动需要与所选交互方式对应的无障碍注册表或视觉后端。启动器将任务转交其他进程组，或在 25 秒内未出现新目标，都可能导致无法取得可用句柄。显式 `launchApp` 只适用于仍在原环境待启动的句柄，可以在启动前改变交互方式，不能另起实例。
+`cua.getApp(selector)` 只接受来自 `listApps` 或 `findApps` 的带路由前缀 id；不存在 interaction 选项、mode 选项或无限定选择器。`at-spi:` 前缀选择可访问应用路由。`visual:` 前缀选择新鲜的尽力而为定位器路由，并在捕获时对应一个用户选定的输出。纯名称、未知前缀、空选择器和额外选项都会在授权前失败。不要从标签推断路由，也不要在失败后静默切换路由。
 
-启动前阅读 `linux-app-launch`。当 CUA 无法传递必要的启动参数或环境变量时，Linux 允许经用户授权后直接从 shell 启动。这样不会取得句柄，操作前要重新发现应用并申请访问。不得用这种方式绕过拒绝决定。
+会话中首次选择应用时使用共享 Computer Use 授权流程。返回的 `App` 具有 `appHandle`，不会读取可访问性树或激活窗口。选择正在运行的应用返回 `running: true`。选择空闲的已安装条目返回 `running: false` 的待处理句柄；授权后，共享流程会为该句柄调用 `launchApp`，在匹配到新的目标后返回它。被拒绝、失败、超时或有歧义的启动不会留下可用句柄；再次选择前应重新观察。
 
-### 切换交互方式
+原始 `launchApp` 只接受 `{ appHandle }`。程序方法 `app.launch()` 不接受参数，并使用已绑定到该句柄的路由。只有仍处于待处理状态的句柄可以启动；启动已经运行的句柄会失败，不会启动第二个实例。Driver 在独立的会话与进程组中启动已批准条目，等待该路由的新目标；失败或超时时只停止这个新进程组。它绝不会将无关的运行中进程当作启动证据。若桌面条目无法表达启动标志、环境变量或参数，用户授权的直接 shell 启动只是一个狭窄的启动例外；之后必须重新发现应用并获取新的 `getApp` 句柄再操作。
 
-在虚拟屏上，两种绑定都必须唯一对应同一个存活进程。切换返回 `{ interaction, changed }`，不重新启动。若 `changed: true`，应重新调用 `app.getWindows()`，丢弃旧窗口对象、元素 ID、快照、图像和坐标。切回也不会让旧观察重新生效。失败时保留原偏好。
+提供方不宣告 `setInteraction`、`show` 或 `window.show`，也不自动切换路由。若发现结果同时提供了另一路由，应使用其返回的 id 重新调用 `getApp`。窗口 ID 的作用域限定于所选应用句柄；应将其原样传给应用或窗口方法。
 
-在当前桌面上，两个方向都需要另行调用 `getApp`。视觉定位项没有经核验的进程身份，因此原地切换返回 `INTERACTION_UNAVAILABLE`。重复当前选择返回 `changed: false`；对视觉定位项来说，这不代表已检查目标是否存活。
+### 权限与系统输入控制
 
-## 窗口与无障碍动作
+应用访问与系统输入批准彼此独立。共享执行器拥有授权、拒绝、撤销和批准展示；Linux 原生层会在使用前再次检查句柄代次、目标身份和授权。应用图标只作展示，绝不建立身份或授权。
 
-先调用 `app.getWindows()`（原始方法 `listWindows`），再将不透明 ID 传给 `app.getWindow(windowId)`。选择窗口不会抢占焦点。原生 Wayland 的无障碍边界可能是窗口局部坐标。当前桌面视觉交互只提供一个观察窗口，成功截图前其边界为占位值；`getState` 只描述观察面，不返回元素树。
+每个受支持的显式系统键盘或指针调用都必须在当次调用中传入 `useSystemInput: true`。省略或传入 `false` 会在访问设备前失败。共享 CUA 0.4 默认允许系统输入请求（`blockSystemInput` 未设置），在默认 `requireSystemInputApproval: true` 策略下要求首次显式请求获得批准，并使用共享 `approvalTimeoutMs` 默认值 30 秒。若配置禁用了系统输入，共享 schema 会拒绝 `useSystemInput: true`，任何 Linux 层都不得绕过该拒绝。若观察到的元素公开了对应动作，`invoke`、`performAction` 和 `setValue` 等 AT-SPI 元素动作仍可不依赖系统输入使用。Portal 窗口截图只是观察，不是注入输入的许可。有关配置控制与授权持久化，参见共享 [Computer Use 包](https://github.com/deepseek-ai/deepseek-harness)；本包不增加私有授权或系统输入策略。
 
-| 操作 | 契约 |
-| --- | --- |
-| `window.getAccessibilityTree()`（原始方法 `getState`） | 返回完整编号的 AT-SPI 树，忽略 `showDiff`。`includeMenus` 和 `details` 可展开更多信息。`maxElements` 默认 2000（上限 10000），`maxDepth` 默认 25（上限 100）。新读取会使旧 ID 失效。 |
-| `listActions`、`getActionSchema`、`performAction` | 使用当前树中列出的确切动作名称。Linux 动作不接收额外参数。仅有视觉绑定的目标对元素动作返回 `UNSUPPORTED_OPERATION`。 |
-| `invoke`、`setValue`、`click` | 默认动作优先使用 `invoke`。它可以选择按钮唯一的未命名动作，不会在多个动作中猜测。对可编辑控件使用 `setValue`，或用当前元素 ID 调用 `click`。这些无障碍动作不需要系统输入。 |
-| `app.activate()` | 仅当前桌面支持。先向用户说明焦点变化。AT-SPI 核验前台窗口，已经处于活动状态时返回 `dispatched: false`。视觉路径向唯一匹配项或唯一活动候选项请求激活，返回 `foregroundChanged: null`。请用新截图确认。 |
+<a id="interaction-rules"></a>
+## 交互规范
 
-激活和当前桌面视觉发现需要完整 X11 会话中的 EWMH，或 Wayland 上各一个 `zwlr_foreign_toplevel_manager_v1` 和 `wl_seat`。XWayland、AT-SPI 的 `ACTIVE` 状态和可用的 Portal 均不能替代它们。没有专用的 GNOME Shell 或 KWin 适配器。不提供后台恢复（`show`）、剪贴板 `paste`、`selectText`、`scroll` 和 `drag`。不要用打字替代剪贴板粘贴请求。
+1. 选择操作前先调用 `cua.getCapabilities()`。Linux 宣告 `activate`、`click`、`findApps`、`getActionSchema`、`getApp`、`getCapabilities`、`getState`、`invoke`、`launchApp`、`listActions`、`listApps`、`listWindows`、`mouseMove`、`performAction`、`pressKey`、`screenshot`、`sendKeyEvent`、`setValue` 和 `toggleMouse`。它不宣告 `show`、`setInteraction`、`typeText`、`paste`、`scroll`、`drag` 或 `selectText`；不要使用未列出的方法或静默模拟它。
+2. AT-SPI 读取返回完整可访问性树，其中元素 ID 来自当前快照，是不透明值。使用元素 ID 前先读取；任何新的读取或身份变化都会使旧快照失效。`includeMenus` 与 `details` 可扩展观察内容，`maxElements` 与 `maxDepth` 可覆盖单次读取的已配置遍历限制。`performAction` 需要精确的已公开动作名称，`invoke` 使用默认动作，`setValue` 写入可编辑控件。视觉定位器没有可访问性树；应检查新鲜截图。
+3. AT-SPI 截图每次请求都使用 XDG 桌面 Portal 的窗口专用 ScreenCast 选择器。返回图像只限于所选窗口，但不证明其 AT-SPI 所有者，因此不得据此授权坐标输入。视觉捕获的首次成功请求会通过 Portal 选择器请用户选择一个显示器/输出；Driver 会在后续捕获中复用该 ScreenCast 会话及所选输出的合成器矩形，直到取消、拒绝、失败、撤销或通道退出。图像覆盖整个所选输出，不证明哪个应用或窗口可见。绝不要通过 CUA、脚本、模拟输入或其他工具选择、批准、关闭或绕过 Portal 提示。
+4. `saveScreenCaptureAuthorization: true` 仅允许 driver 通过 Portal 所有者将 Portal 的不透明恢复令牌保存在 `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token`（回退到 `~/.local/state/...`）。绝不要读取、打印、编辑或复制该令牌；它不是应用权限证据，Portal 仍可能提示或撤销。关闭该选项会尝试删除本地副本，但不改变系统授权。取消或拒绝后，须等待用户明确许可才能再次尝试选择器；超时或其他失败时应解释发生的情况，不要自动重新打开提示。
+5. 严格 AT-SPI 激活在完整 X11 EWMH 会话中或受支持 Wayland 桌面上公开的 wlroots foreign-toplevel 管理器中确认权威前台状态。它验证精确且无歧义的前台目标，在权威信息不可用或有歧义时失败关闭；单独的 AT-SPI `ACTIVE` 状态不是前台证据。视觉激活会重新匹配保存的标题或应用 ID 提示，发出一次后端请求并报告派发，但不证明焦点。共享 0.4 为带 `moveBy: true` 的 `mouseMove` 批准系统输入时，可能先以所选 `windowId` 调用 `activate`；Linux 随后只激活该可见 AT-SPI 行，若该行缺失或离屏则失败关闭。携带 `windowId` 的视觉激活只接受当前 grant/epoch 的显示窗口 id。无论哪条路由，在依赖先前的树、边界或帧前都需要新鲜观察。
+6. AT-SPI 系统输入在打开 `/dev/uinput` 前验证所选应用与权威前台目标，并在派发前再次验证。视觉输入是全局尽力而为的 `uinput`：键盘输入送到当前拥有焦点的位置，绝对指针动作需要新鲜所选输出帧与可读输出布局，且都不保证留在提示的应用内。坐标是窗口坐标点：共享 Host 将截图像素或 `normalized: true` 比例解析为窗口坐标点，并在原生派发前移除 `normalized`。已退役的 `relative` 坐标标志不属于 0.4 API。带 `moveBy: true` 的 `mouseMove` 改为通过专用相对指针 uinput 设备，向一个所选窗口发送有符号 32 位 `[dx, dy]`。它不需要截图、可访问性树或输出布局；AT-SPI 要求所选窗口是经验证的前台目标，视觉则要求当前绑定的 grant 与 epoch 对应的显示窗口 id。`systemPointerMoved` 只在请求的位移非零时为真；它报告请求的移动，而非最终指针位置。支持的修饰键为 `ctrl`（或 `control`）、`alt`、`shift` 和 `super`；指针按钮为 `left`、`right` 和 `middle`。按住按键或按钮由原生连接拥有，直到匹配的抬起事件；请及时发送并绝不重放不确定的输入。
+7. `typeText` 不被宣告，因为共享 `typeText` 操作没有逐调用的 `useSystemInput` 标志，而当前桌面输入需要它。编辑控件可使用 AT-SPI `setValue`。`paste` 未实现；`scroll`、`drag` 和 `selectText` 不被宣告。`simulateUserInput: true` 在提供方启动时被拒绝，因为 Linux 不模拟用户活动。优先使用已观察到的可访问性动作。`dispatched` 只是派发证据，不是预期效果确认。
+8. 共享指导内联包含 Linux AT-SPI 设置流程与启动策略。不注册任何 Linux 技能。只有 CUA 无法表达的启动选项才允许用户授权的直接 shell 启动；它不绕过应用授权、Portal 提示或系统输入批准，且之后必须重新发现并选择产生的应用。
 
-如果 AT-SPI 似乎不可用，在建议视觉交互前应先介绍无障碍方案。协助检查、启用或恢复设置前阅读 `linux-at-spi-setup`。DSH 不会启用无障碍。修改设置需要授权，可能持续生效，也会允许本地辅助客户端读取受支持的元素树。在授权范围内排查会话特有的问题；安装软件、变更权限和重启都需要另行批准。
-
-## 截图与坐标
-
-`window.getScreenshot()`（原始方法 `screenshot`）返回附件。使用交付图像的像素尺寸，而非原生边界。相对坐标为 0 到 999 的整数千分比。窗口移动、尺寸变化、目标替换或交互方式改变后，先前的定位依据失效。
-
-- **虚拟屏：** 直接从私有合成器捕获。坐标输入前先对所选窗口重新截图。帧已过期或缺失时要重新观察，不要盲目重试。
-- **当前桌面视觉交互：** `click` 和 `mouseMove` 通过当前布局映射最新截图中的输出局部坐标。无法读取 X11 根窗口布局或 Wayland 输出管理器时，派发前即失败。`toggleMouse` 作用于指针当前位置。
-
-### Portal 授权
-
-说明涉及的应用、窗口或输出以及用途。只能由用户亲自选择、批准或取消。不得通过 CUA 或脚本操作权限对话框。当前桌面 AT-SPI 每次截图都会打开仅限窗口的选择器。视觉捕获建立仅限监视器的会话，在当前连接内复用该输出，直到失败、取消、撤销或断连。
-
-开启 `saveScreenCaptureAuthorization` 后，驱动会请求 Portal 持久保存监视器选择。Portal 仍可能要求重选或撤销授权。只有驱动可以处理保存在 `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token`（回退到 `~/.local/state/dsh-cua-linux/screencast-restore-token`）的不透明令牌。不要自行读取、打印、编辑或复制它。私有锁会在驱动进程间串行化令牌的恢复和替换；等待计入截图时限，锁或状态目录不可用时截图会失败。恢复时取消或拒绝会丢弃失效令牌。关闭选项会在驱动启动时尝试删除本地令牌，不撤销系统级授权；存储不可访问或其他进程持锁时可能删除失败。窗口捕获从不使用该令牌。
-
-取消返回 `SCREENSHOT_CANCELLED`，拒绝返回 `PERMISSION_DENIED`，缺少后端支持返回 `UNSUPPORTED_OPERATION`。出错或超时后不要自动重新打开选择器。取消或拒绝后需等待用户明确许可。
-
-## 键盘与指针输入
-
-当前桌面系统输入要求用户允许发起请求（默认关闭）、取得必要的会话批准、使用受支持的后端、拥有操作系统对 `/dev/uinput` 的访问权，并且**每个受支持的调用都传入 `useSystemInput: true`**。关闭请求开关后即使已获批准也会被阻止。AT-SPI 在打开设备前和派发前分别核验前台归属，不持续锁定焦点。视觉输入没有这项保护。
-
-`pressKey` 和 `sendKeyEvent` 接受可打印的 US-ASCII 字符及带修饰键的命名按键。共享 `typeText` 接口没有系统输入标志，因此不能在当前桌面打字。在虚拟屏上省略 `useSystemInput`，私有座席的 `typeText` 支持 Unicode。即使操作取消，也要用对应的抬起事件释放按住的按键和鼠标按钮。
-
-### 视觉反馈
-
-开启 `indicator` 后，支持 layer-shell 的 Wayland 宿主可以为当前桌面视觉指针移动显示标记，为点击显示涟漪。此路径没有可描边的已核验应用矩形。同时开启 `preview` 时，虚拟屏视觉点击会在宿主预览中显示约 900 毫秒的蓝点和涟漪，不出现在私有截图中。AT-SPI 动作不触发该效果。
-
-`dispatched: true` 表示动作已发出，不表示应用已响应。依赖操作结果前先重新观察。若动作可能已经派发，出错、取消或超时后不要重放。
-
+<a id="model-experience"></a>
 ## 模型体验
 
-`agentPreset` 默认为 `ptc`。组合后的预设与该值匹配时提供原始 `cua`，其他预设使用独立的 `cua_run_code` 工具。设置 `agentPreset: false` 会直接选择原始调用。存在技能注册表时，`offerSkill: true` 会注册 `computer-use` 和两个 Linux 补充技能，直到卸载。设置 `offerSkill: false` 时改为内联提供 Linux 流程。
+### 原生应用操作
 
-在程序中只展示下一步判断所需的信息。例如，以下调用列出候选项，不会选择或启动应用：
+#### 模型看到什么
 
-```ts
-const caps = await cua.getCapabilities()
-inspect(caps)
-if (caps.sessionLocked === false) inspect(await cua.findApps('Calculator'))
-```
+原始调用使用共享 `{ method, params }` 形状。发现行包含带路由前缀 id、显示名称、`identity` 与 `isRunning`；`getApp` 只接受该 id 并返回 `appHandle`；窗口和元素操作使用对应返回的 ID。程序调用通过 `cua_run_code` 接收共享 `cua` 对象：`await cua.getApp(id)`，随后在返回的 `App` 和 `Window` 对象上调用方法。Linux 不增加 `setInteraction` 方法、mode 选项或 Linux 专属工具与技能。
 
-指引和参数结构构成提示前缀的一部分，修改它们可能影响前缀缓存复用。加载技能时才加入其说明。保留的对象留在程序内存中；`inspect(...)` 会将文本或图像加入对话。大树和截图可能增加 token 用量。
+提供方不宣告共享的 `heldInputState` 能力。因此共享 0.4 既不会为 Linux 程序添加可选的按住输入提醒，也不会暴露按住输入查询或释放方法。按住按键和按钮仍由原生连接拥有：请及时发送匹配的抬起事件，并绝不重放不确定的输入。原生连接关闭时会释放它拥有的合成状态；不要依赖程序失败或取消来释放显式按下。可以使用 `inspect(...values)` 显示观察结果。
+
+#### Token 影响
+
+在内存中处理返回的可访问性树和截图。在 CUA 程序中调用 `inspect(...values)` 显示所需文本或图像。截图像素由共享执行器接纳为附件并以图像内容返回；原生 helper 的 base64 载荷不会在模型文本中重复。原始调用与程序调用共享同一提供方观察和输入策略。
+
+#### KV 缓存影响
+
+检查过的结果会追加到模型历史。在程序中保留 `App`、`Window` 或返回的观察结果会保持现有提示前缀。新的可访问性读取会替换当前快照，视觉定位器会随窗口变化；应重新观察，而不是复用陈旧 ID 或帧。
+
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与后续工作
+
+- 提供方只支持登录用户的当前桌面。它绝不创建私有合成器、备用桌面、虚拟屏或回退会话。`mode`、`virtualScreen` 和 `preview` 设置不会被接受。
+- AT-SPI 依赖可达的可访问性注册表以及公开其树的应用工具包。Driver 不会自行启用 AT-SPI。用户授权诊断与设置时，遵循共享内联指导；绝不要把缺失总线当作切换路由的许可。
+- 当前桌面视觉访问刻意保持粗粒度。定位器依赖标题或应用 ID 提示，不是经验证的进程或窗口身份。观察的是一个选定输出；Driver 不证明哪个应用拥有它。完整工作区、输出映射、遮挡与中介保证仍是[桌面支持路线图](../../docs/roadmap.zh.md)中的后续工作。
+- 系统输入需要逐调用显式传入 `useSystemInput: true`、受支持的桌面后端以及操作用户对 `/dev/uinput` 的访问权限。共享 0.4 默认允许请求并应用其批准策略；`simulateUserInput: true` 会被拒绝。AT-SPI 前台验证仅限完整 X11 EWMH 或公开的 wlroots 协议；其他合成器会失败关闭。视觉系统输入是全局的，可能发送到另一个拥有焦点的应用。相对 `moveBy` 同样是全局尽力而为：它不要求截图或布局，其 `systemPointerMoved` 结果不证明指针到达了某个位置或窗口。
+- 提供方不选择启用共享按住输入状态，因此不存在按住输入提醒或按住输入查询/释放 API。显式按下由原生连接拥有，直到匹配的抬起事件或连接释放；不要假设程序失败会自动释放它们。
+- `typeText`、`paste`、`scroll`、`drag`、`selectText`、`show`、`window.show` 和 `setInteraction` 不被宣告。请改用受支持的 AT-SPI 元素动作或显式按键与指针原语；绝不要通过 shell 输入模拟缺失方法。
+- Portal 必须为截图提供可用的 ScreenCast 选择器。Driver 不会静默替换为其他捕获后端。恢复令牌保存是可选的，也绝不保证 Portal 会跳过提示。
+- 仓库中的 Nix 打包定义仍引用旧的源码布局，不是此源码树经验证的安装路径。离线单元、夹具和受控 Host 测试不能证明真实桌面、Portal 或硬件输入行为。
+
+<a id="dev-note"></a>
+### 开发备注
+
+无。

@@ -2,83 +2,58 @@
 
 [English](README.md) · 简体中文
 
-先运行[离线检查命令](../../DEVELOP.zh.md#离线检查)。本文说明每项检查能证明什么、如何选跑私有图形测试，以及哪些行为仍需用户在桌面环境中验收。历史对照基线是 `main@7651eb7` 上的 Python 测试，不是当前分支还要运行的另一套实现。
+先运行[离线检查](../../DEVELOP.zh.md#离线检查)。本指南区分隔离证据与桌面验收。默认测试不会打开真实显示器、Portal、`/dev/uinput` 或宿主输入设备。
 
-## 各层测试能提供的证据
+## 测试层次
 
-| 检查 | 覆盖范围 | 不能证明的事项 |
+| 检查 | 验证内容 | 不能证明 |
 | --- | --- | --- |
-| Rust 单元测试 | JSONL 与 UTF-8 限制、句柄与授权隔离、歧义或过期目标、图像校验、焦点检查、输出映射、假设备上的按住与取消、主题选择和界面消息 | 实际合成器行为、硬件输入或应用响应 |
-| [native-contract.mjs](../native-contract.mjs) | 真实驱动的启动、请求 ID、结果上限、错误及 EOF。`--pending` 增加临时桌面条目、两种环境的显式选择、授权 ID、图标和检测意外启动的标记。 | 运行中的应用、真实授权或图形化启动 |
-| [test.mjs](../test.mjs) | 安装包导出、版本、两种语言的偏好项翻译、配置默认值、覆盖、非法值和驱动协议 | 设置页渲染 |
-| [seam.mjs](../seam.mjs) | 真实共享注册表、提供方初始化、技能注册与撤回 | 桌面权限 |
-| [native-rc3.mjs](../native-rc3.mjs) | 共享 `NativeClient` 与 Rust 驱动通信，调用 `getCapabilities` 和 `permissionStatus` 后释放资源 | 通过共享 Host 权限联合类型解析 Linux 状态 |
-| [host-rc3.mjs](../host-rc3.mjs) | 真实 Host 与受控 Node 对端：原始及程序模式校验、允许与拒绝、自动启动、图标传递、切换、常规方法、过期状态、动作、附件处理和系统输入标志 | 原生启动、真实焦点、实际捕获的像素或注入的事件 |
+| Rust 单元测试 | JSONL/UTF-8 限制、带路由前缀选择器校验、世界与授权代数、过期/歧义身份、图像校验、输出几何、假设备输入取消、相对 uinput 移动、指定激活行、焦点/目标检查与指示器绘制 | 真实合成器行为、硬件响应或应用效果 |
+| [native-contract.mjs](../native-contract.mjs) | 真实辅助程序启动、严格 `hello`、请求 ID、限制、EOF 与错误；`--pending` 创建临时桌面条目，检查两个带路由前缀的空闲候选、待定选择与授权而不启动、图标以及无限定或未知选择器拒绝 | 真实应用同意或图形启动 |
+| [test.mjs](../test.mjs) | 装配包元数据与 `0.4.0-alpha.1` 依赖版本、共享配置默认值（`simulateUserInput`、批准与批准超时）、导出语言元数据和默认/非法配置 | 设置页渲染 |
+| [seam.mjs](../seam.mjs) | 真实共享注册表、提供方初始化、含 Host 解析坐标与相对 `moveBy` 的官方指导组合、仅共享 `computer-use` 技能、释放和卸载 | 真实桌面权限 |
+| [native.mjs](../native.mjs) | 共享 `NativeClient` 用私有 hello 启动真实辅助程序，请求能力和状态后释放 | 通过打包 Host 解析 Linux 状态 |
+| [host.mjs](../host.mjs) | 真实 Host 后面的受控 Node 驱动对端，覆盖原始与程序路径的共享 schema 与程序对象、带路由选择、额外选项与无限定拒绝、同意/拒绝、自动启动、图标、过期快照、动作、附件、必需系统输入标志、拒绝不支持的 `typeText` 以及拒绝不被绕过；还覆盖 0.4 默认系统输入策略、归一化坐标到窗口坐标点的映射、原始/程序路径 `moveBy` 以及批准触发且携带所选 `windowId` 的 `activate` | 原生启动、真实焦点、实际像素或输入派发 |
 
-[offline.json](offline.json) 保存 `[method, params, expected]` 三元组。对象表示完整结果，字符串表示错误码。每次只发送一个请求。有状态用例只在假总线和假设备上采集。按出现顺序分配句柄别名，拒绝未知引用。保留稳定选择器原值，授权 ID 必须匹配 `^[0-9a-f]{64}$`。断言修复后的预期行为，不要沿用旧实现的错误输出。
+[offline.json](offline.json) 是 `[method, params, expected]` 三元组列表。对象是精确结果，字符串是错误码。请求顺序发送。只断言隔离协议行为，绝不让夹具触碰宿主桌面。
 
-## 私有 Sway 与无障碍测试
+## 可选原生与桌面测试
 
-从仓库根目录运行，确保有无头 Sway、`swaymsg`、`grim`、`dbus-daemon`、AT-SPI 服务、Zenity、XKB 工具和可用字体。服务文件不在 `/usr/share/dbus-1/accessibility-services` 时请设置 `DSH_CUA_ATSPI_SERVICES`。保留下面的筛选条件：`live_session_exposes_output_layout` 会读取登录会话，不属于私有测试。
+默认单元测试使用隔离环境。忽略的测试需要单独准备的私有服务，不能不加区分地一起运行。`desktop::outputs::tests::live_session_exposes_output_layout` 是显式只读实时探测，不属于私有夹具。
 
-```sh
-cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --lib -- --ignored --test-threads=1 atspi::tests:: session::tests:: launch::tests:: overlay::tests::
-cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test ui_private -- --ignored --test-threads=1
-```
-
-- 私有 D-Bus 测试检查独立注册表、树、动作、窗口框架状态、当前桌面同名目标的区分和私有进程重新绑定。Sway 测试覆盖启动、几何、绘制和资源回收。
-- [ui_private.rs](../ui_private.rs) 检查指示器像素及清除、预览抓帧、位置、尺寸调整、焦点和点击提示，以及关闭和崩溃恢复。不证明其他宿主合成器的浮动策略或实际 GTK/Qt 主题渲染效果。
-- 另在私有 Sway 中使用原生驱动和 KWrite 验证过双向交互切换及 24 次冷启动输入。这是特定环境的观察结果，不是自动化 KWrite 测试套件，也不保证其他应用的行为。
-
-## 私有 headless Umbriel 回归
-
-独立的 [portal_persistence.rs](../portal_persistence.rs) 测试启动私有 D-Bus 守护进程和模拟 ScreenCast 服务，只使用临时状态和合成令牌。它验证无效流之后仍会替换令牌，以及后续连接能够复用；不会访问桌面或真实 Portal。
+独立 Portal 持久化测试使用私有 DBus 守护进程、模拟 ScreenCast 服务、临时状态和合成令牌：
 
 ```sh
 cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test portal_persistence -- --ignored
 ```
 
-[desktop_private.rs](../desktop_private.rs) 创建临时 `XDG_RUNTIME_DIR`，启动关闭 XWayland 和自动启动项的无头 Umbriel，并提供独立的会话总线和无障碍总线。子进程环境重新构建，不继承用户的显示或总线地址。将 `umbriel`、`zenity` 和 `dbus-daemon` 放在 `PATH` 中，并按上文准备 AT-SPI 服务。只跑 Rust 测试时不要设置 `DSH_CUA_TEST_PLUGIN`。
+无头 Umbriel 桌面夹具提供自有运行时、显示和总线，需要隔离路径中的 `umbriel`、`zenity`、`dbus-daemon` 和 AT-SPI 服务；绝不能指向用户显示器。
 
 ```sh
 cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test desktop_private -- --ignored --test-threads=1 --nocapture
 ```
 
-[模拟 Portal](portal.rs) 覆盖缺少窗口源、取消、原因不明的失败、拒绝、超时和 `Request.Close`，不会访问真实选择器或 PipeWire 流。桌面测试对照能力与权限状态，在两个 Zenity 窗口间切换前台，检查重复激活并拒绝错误的前台目标。其他用例会在新窗口出现后刷新已有后端，启动临时视觉桌面条目，并检查待启动句柄保持不变、退出后窗口消失。
+它比较能力与状态，在两个夹具窗口间切换前台，验证激活动作及视觉启动处理。无头合成器不是内核沙箱；这些测试绝不打开真实 `/dev/uinput` 或派发宿主输入。
 
-**无头环境不是内核沙箱。** 就绪探测可能检查 `/dev/uinput` 能否打开。不得在这些测试中创建真实输入设备或向宿主发送事件。设备初始化期间失焦和缺少指针帧的情况应由假设备测试覆盖。
+打包版 Host 变体需要通过 `DSH_CUA_TEST_PLUGIN` 指定绝对路径的已装配 `0.4.0-alpha.1` 插件目录。Nix 定义仍描述旧布局，不会自动装配。在目标桌面版中实际运行前，打包行为仍未验证。
 
-### 可选的打包版 Host 集成
-
-需要 Node 24 和包含声明依赖的可信[已组装包](../../docs/compatibility.zh.md#包内文件)。夹具不会组装插件；当前 Nix 驱动和提供方构建定义仍引用旧源码布局。将 `DSH_CUA_TEST_PLUGIN` 设为另行组装的插件包绝对路径，重新运行上一条命令。不要指向单个驱动文件。夹具会向 [integration.mjs](../integration.mjs) 提供 PID 和私有环境；不要手工传入 `--private-focus`。
-
-脚本使用临时 DSH 状态和独立 Cordis 上下文，不使用用户配置。它在不同会话中分别拒绝和允许访问，始终禁用系统输入，检查没有 Portal 时无法截图，再激活 Alpha、拒绝过期快照和错误窗口、写入并读回无障碍控件，最后确认 Alpha 退出而 Beta 仍在运行。脚本使用应用授权决定，而不是共享的系统状态联合类型；尚未针对打包版 rc.4 桌面版重新运行，受控 Host 检查不能替代这项验收。
+```sh
+DSH_CUA_TEST_PLUGIN=/absolute/plugin cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test desktop_private -- --ignored --nocapture
+```
 
 ## Umbriel IPC 原型
 
-[umbriel_ipc_private.rs](../umbriel_ipc_private.rs) 只用于实验，不是驱动后端。它启动私有单输出合成器和两个探针子进程，显式指定私有套接字，关闭 XWayland 和自动启动项，不使用宿主输入设备。确保 `PATH` 中有 `umbriel`、`dbus-daemon` 和 `xkbcli`。只运行父测试，不要单独执行 `fixture_probe_client`。
+[umbriel_ipc_private.rs](../umbriel_ipc_private.rs) 只是测试原型，不是生产驱动后端或依赖。私有单输出合成器使用显式夹具套接字且不接触宿主输入。`fixtures/private_seat.rs` 是仅测试的虚拟指针辅助；适配器模拟逐次批准，不代表 Host UI。只运行父夹具命令：
 
 ```sh
 cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test umbriel_ipc_private -- --ignored --exact private_umbriel_ipc_capture_coordinates_and_consent --nocapture
 ```
 
-- [umbriel_ipc.rs](umbriel_ipc.rs) 查询 `windows` 和 `outputs`，按标识关联 ext 顶层窗口，捕获共享内存帧及其变换、尺寸和呈现时间。只接受 Normal 与 ARGB/XRGB8888。只有夹具准备阶段使用 `window-focus`。
-- [umbriel_probe.rs](umbriel_probe.rs) 缩放时重画四角色块，将左键点击的局部坐标写入 JSONL，并在收到事件的位置绘制 16 像素的品红方块。
-- [umbriel_adapter.rs](umbriel_adapter.rs) 将模拟授权绑定到 PID 和启动时间，核对标识、尺寸、标题及应用 ID，在局部坐标加上全局原点前复核几何。一个 `ApprovedOnce` 仅允许一次私有虚拟指针点击。拒绝和撤销都不得打开座席或产生事件。
-
-2026-12-16 在 Umbriel 1.0.0（`7bf60c5823f2bde80ea5878352dd399c1addbd62`）与 wlroots 0.20.2 上连续三次复测通过。`HEADLESS-1` 为 1280×720、缩放 1，两个 360×700 的探针分别在原点 `(274,10)` 和 `(646,10)` 收到局部点击 `(120,350)` 和 `(180,233)`。Beta 移到 `x=460` 后旧帧被拒绝，重新捕获后允许点击 `(180,350)`。后续图像均出现预期标记。生成的 PNG 位于 `src/cua-linux/target/umbriel-ipc-evidence/`。
-
-夹具关闭 `general.show_cheatsheet`，因为启动提示层会消耗首次点击；又因动画会暴露中间尺寸，夹具等待几何稳定 250 毫秒。IPC 复核与派发不是原子操作。实验不覆盖复核后立即移动、真实 Host 批准、启动归属、Portal、AT-SPI、多输出、分数缩放、旋转、键盘、拖动或崩溃恢复。
+夹具根据新鲜 IPC 校验几何，把授权绑定到 PID/启动时间，拒绝过期帧，并限制指针动作只能执行一次已批准的私有点击。IPC 复核与派发不是原子的。这不证明 Host 同意 UI、生产后端支持、Portal、AT-SPI、多输出、键盘行为或崩溃恢复。
 
 ## 图形环境验收
 
-1. 确定版本、目标桌面、测试数据、风险和回退步骤。用户创建可丢弃的图形虚拟机，安装所需 Portal 并创建快照。不要使用个人文件、账户或生产凭据。
-2. 用户安装指定构建并亲自处理所有系统提示。记录 DSH、提供方、合成器和 Portal 版本、输出布局、缩放及能力结果。智能体可以提供步骤，不操作虚拟机或代为批准对话框。
-3. 对照[提供方参考](../../src/cua-linux/README.zh.md)核验发现、启动、交互切换、焦点、截图选择、授权复用、拒绝与撤销、键盘、指针和清理。覆盖弹窗、尺寸变化、多输出、混合缩放与取消场景。独立确认操作效果，不能只看派发结果。
-4. 分别报告脱敏后的无头、虚拟机与真机结果。缺项标为未测或不支持。必要时恢复快照，并为失败项添加回归用例。
-
-可选的手动集成检查**仅限隔离桌面内部**：用户启动可丢弃的 `zenity --entry`，将 `FIXTURE_PID` 设为其 PID，`PLUGIN_DIR` 设为插件包绝对路径。测试上下文使用 `danger-full-access`。只有在人工验证 Portal 选窗时才设置 `CUA_TEST_PORTAL_WINDOW=1`，并亲自选择夹具窗口。此项不测试坐标点击。
-
-```sh
-node --expose-internals tests/integration.mjs "${PLUGIN_DIR:?}" "${FIXTURE_PID:?}"
-```
+1. 确定版本、可丢弃的图形 VM、测试数据、风险和回退步骤。不要使用个人账户或凭据。
+2. 用户安装包并亲自操作所有系统提示。记录 DSH/提供方/合成器版本、输出布局、缩放、能力及 Portal 是否可用。
+3. 对照[提供方参考](../../src/cua-linux/README.zh.md)检查 AT-SPI 与尽力而为的视觉发现、带路由选择、启动、拒绝、捕获、激活、输入门槛、撤销、设置 UI 和清理。覆盖归一化坐标、相对 `moveBy` 及批准触发的激活、多输出、混合缩放、取消、不支持的焦点后端，以及共享 `computer-use` 技能出现与卸载。
+4. 分别报告无头、VM 和硬件结果。跳过的或仅桌面可测的检查应标为未验证；单元测试及受控 Host 测试不是真实桌面验收。

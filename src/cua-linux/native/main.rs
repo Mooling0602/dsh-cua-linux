@@ -1,5 +1,4 @@
 //! Linux CUA driver with per-connection application and display state.
-use dsh_cua_linux_driver::session::VirtualScreen;
 use serde::Deserialize;
 use serde_json::{json, Value};
 mod runtime;
@@ -26,10 +25,8 @@ struct Config {
     ax_timeout_ms: u64,
     screenshot_timeout_ms: u64,
     indicator: bool,
-    preview: bool,
     #[serde(default)]
     save_screen_capture_authorization: bool,
-    virtual_screen: VirtualScreen,
 }
 
 impl Config {
@@ -54,10 +51,6 @@ impl Config {
         {
             return Err(invalid("driver limits must be positive"));
         }
-        config
-            .virtual_screen
-            .validate()
-            .map_err(|(_, message)| invalid(message))?;
         Ok(config)
     }
 }
@@ -111,9 +104,7 @@ fn reply(frame: &Value, limit: usize, result: runtime::Result<Value>) -> io::Res
 }
 
 fn main() -> io::Result<()> {
-    use dsh_cua_linux_driver::{apps, launch, session::Session, world::Worlds};
-    let mut screen: Option<Session> = None;
-    use dsh_cua_linux_driver::{current_visual, tree, visual};
+    use dsh_cua_linux_driver::{apps, current_visual, launch, tree, world::Worlds};
     let mut worlds = Worlds::<
         dsh_cua_linux_driver::atspi::Bus,
         tree::Snapshot,
@@ -136,7 +127,7 @@ fn main() -> io::Result<()> {
     }
     let mut display = current_visual::Display::new(config.save_screen_capture_authorization);
     let limit = config.max_response_bytes;
-    let mut ui = dsh_cua_linux_driver::ui::events::Ui::new(config.indicator, config.preview);
+    let mut ui = dsh_cua_linux_driver::ui::events::Ui::new(config.indicator);
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())?;
     runtime::run(
@@ -150,242 +141,155 @@ fn main() -> io::Result<()> {
         stop,
         |request| {
             let Some(request) = request else {
-                if screen.as_mut().is_some_and(Session::finished) {
-                    ui.preview.close();
-                    worlds.virtual_screen.invalidate();
-                    screen = None;
-                }
                 return Ok(Value::Null);
             };
-            let method_name = request.frame["method"].as_str().unwrap_or_default();
             let params = &request.frame["params"];
             let mut pointer_hint: Option<dsh_cua_linux_driver::input::PointerHint> = None;
-            // The Linux plugin carries explicit control options through an
-            // ordinary listActions request so Host authorization still binds
-            // the application handle before the driver sees the instruction.
-            let control = if method_name == "listActions" {
-                params["elementId"]
-                    .as_str()
-                    .and_then(dsh_cua_linux_driver::contract::control)
-                    .map(|payload| {
-                        if params["appHandle"] != payload["appHandle"] {
-                            return Err((
-                                "INVALID_ARGUMENT",
-                                "Control instruction belongs to another application",
-                            ));
-                        }
-                        match payload["op"].as_str() {
-                            Some("setInteraction") => dsh_cua_linux_driver::apps::set_interaction(
-                                &mut worlds,
-                                screen.as_ref(),
-                                &payload,
-                                &|| request.check(),
-                            ),
-                            Some("configureLaunch") => {
-                                dsh_cua_linux_driver::apps::configure_launch(&mut worlds, &payload)
-                            }
-                            _ => Err(("INVALID_ARGUMENT", "Unknown Linux control instruction")),
-                        }
+            let result = match (
+                request.frame["method"].as_str(),
+                request.frame["params"].as_object(),
+            ) {
+                (Some(method @ ("listApps" | "findApps" | "getApp")), Some(_)) => {
+                    apps::discover(&mut worlds, method, &request.frame["params"], &|| {
+                        request.check()
                     })
-            } else {
-                None
-            };
-            let result = if let Some(result) = control {
-                result
-            } else {
-                match (
-                    request.frame["method"].as_str(),
-                    request.frame["params"].as_object(),
-                ) {
-                    (Some(method @ ("listApps" | "findApps" | "getApp")), Some(_)) => {
-                        apps::discover(
-                            &mut worlds,
-                            screen.as_ref(),
-                            method,
-                            &request.frame["params"],
-                            &|| request.check(),
-                        )
-                    }
-                    (Some("launchApp"), Some(_)) => launch::launch(
-                        &mut worlds,
-                        &mut screen,
-                        &config.virtual_screen,
-                        &request.frame["params"],
-                        &|| request.check(),
-                    ),
-                    (Some("activate"), Some(_)) => dsh_cua_linux_driver::focus::activate(
-                        &mut worlds,
-                        &request.frame["params"],
-                        &|| request.check(),
-                    ),
-                    (Some(method @ ("getCapabilities" | "permissionStatus")), Some(_)) => {
-                        let mut result = dispatch(method)?;
-                        if dsh_cua_linux_driver::atspi::roots(&mut worlds.current).is_some() {
-                            let permissions = if method == "permissionStatus" {
-                                &mut result
-                            } else {
-                                &mut result["permissions"]
-                            };
-                            permissions["accessibility"] = json!(true);
-                            permissions["screenRecording"] =
-                                json!(dsh_cua_linux_driver::portal::available());
-                            if method == "permissionStatus" {
-                                permissions["systemInput"] = json!(
-                                    dsh_cua_linux_driver::uinput::available()
-                                        && dsh_cua_linux_driver::desktop::available(
-                                            &|| request.check()
-                                        )
-                                );
-                            }
-                        }
-                        Ok(result)
-                    }
-                    (
-                        Some(
-                            method @ ("listWindows" | "getState" | "listActions" | "invoke"
-                            | "performAction" | "setValue"),
-                        ),
-                        Some(_),
-                    ) => {
-                        if let Some(result) = current_visual::route(
-                            &mut worlds,
-                            &mut display,
-                            method,
-                            &request.frame["params"],
-                            limit,
-                            &|| request.check(),
-                        ) {
-                            result
-                        } else {
-                            visual::route(
-                                &mut worlds,
-                                screen.as_ref(),
-                                method,
-                                &request.frame["params"],
-                                limit,
-                                &|| request.check(),
-                            )
-                            .unwrap_or_else(|| {
-                                tree::operation(
-                                    &mut worlds,
-                                    screen.as_ref(),
-                                    method,
-                                    &request.frame["params"],
-                                    &|| request.check(),
-                                )
-                            })
-                        }
-                    }
-                    (Some("click"), Some(_))
-                        if request.frame["params"]["elementId"].is_string()
-                            && request.frame["params"]["useSystemInput"] != true =>
-                    {
-                        tree::operation(
-                            &mut worlds,
-                            screen.as_ref(),
-                            "click",
-                            &request.frame["params"],
-                            &|| request.check(),
-                        )
-                    }
-                    (
-                        Some(
-                            method @ ("click" | "mouseMove" | "toggleMouse" | "typeText"
-                            | "pressKey" | "sendKeyEvent" | "paste"),
-                        ),
-                        Some(_),
-                    ) => {
-                        let (result, hint) = dsh_cua_linux_driver::input::route_traced(
-                            &mut worlds,
-                            screen.as_mut(),
-                            &mut current_input,
-                            method,
-                            &request.frame["params"],
-                            &|| request.check(),
-                        );
-                        pointer_hint = hint;
-                        result
-                    }
-                    (Some("screenshot"), Some(_)) => {
-                        let result = if let Some(result) = current_visual::route(
-                            &mut worlds,
-                            &mut display,
-                            "screenshot",
-                            &request.frame["params"],
-                            limit,
-                            &|| request.check(),
-                        ) {
-                            result
-                        } else {
-                            visual::route(
-                                &mut worlds,
-                                screen.as_ref(),
-                                "screenshot",
-                                &request.frame["params"],
-                                limit,
-                                &|| request.check(),
-                            )
-                            .unwrap_or_else(|| {
-                                tree::screenshot(
-                                    &mut worlds,
-                                    screen.as_ref(),
-                                    &request.frame["params"],
-                                    limit,
-                                    &|| request.check(),
-                                )
-                            })
-                        }?;
-                        let response = json!({"id":request.frame["id"],"result":result});
-                        if serde_json::to_vec(&response).map_or(true, |b| b.len() >= limit)
-                            || request.check().is_err()
-                        {
-                            if let Some(handle) = request.frame["params"]["appHandle"].as_str() {
-                                if let Some((_, app)) =
-                                    worlds.owner(handle).and_then(|w| w.resolve(handle))
-                                {
-                                    app.frame = None;
-                                }
-                            }
-                            request.check()?;
-                            return Err(dsh_cua_linux_driver::capture::LIMIT);
-                        }
-                        Ok(result)
-                    }
-                    (Some("applicationIcons"), Some(_)) => {
-                        let paths = request.frame["params"]["paths"]
-                            .as_array()
-                            .ok_or(("INVALID_ARGUMENT", "Expected paths"))?;
-                        let mut icons = serde_json::Map::new();
-                        let mut seen = std::collections::HashSet::new();
-                        for path in paths
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .filter(|p| seen.insert(*p))
-                        {
-                            request.check()?;
-                            if let Some(icon) =
-                                dsh_cua_linux_driver::artwork::icon(std::path::Path::new(path))
-                            {
-                                icons.insert(path.to_owned(), Value::String(icon));
-                            }
-                        }
-                        Ok(Value::Object(icons))
-                    }
-                    (Some("getActionSchema"), Some(_)) => Ok(
-                        json!({"type":"object","properties":{"argument":{"not":{}}},"required":[],"additionalProperties":false}),
-                    ),
-                    (Some(method), Some(_)) => dispatch(method),
-                    _ => Err(("INVALID_ARGUMENT", "Expected method and params")),
                 }
+                (Some("launchApp"), Some(_)) => {
+                    launch::launch(&mut worlds, &request.frame["params"], &|| request.check())
+                }
+                (Some("activate"), Some(_)) => dsh_cua_linux_driver::focus::activate(
+                    &mut worlds,
+                    &request.frame["params"],
+                    &|| request.check(),
+                ),
+                (Some(method @ ("getCapabilities" | "permissionStatus")), Some(_)) => {
+                    let mut result = dispatch(method)?;
+                    if dsh_cua_linux_driver::atspi::roots(&mut worlds.current).is_some() {
+                        let permissions = if method == "permissionStatus" {
+                            &mut result
+                        } else {
+                            &mut result["permissions"]
+                        };
+                        permissions["accessibility"] = json!(true);
+                        permissions["screenRecording"] =
+                            json!(dsh_cua_linux_driver::portal::available());
+                        if method == "permissionStatus" {
+                            permissions["systemInput"] = json!(
+                                dsh_cua_linux_driver::uinput::available()
+                                    && dsh_cua_linux_driver::desktop::available(&|| request.check())
+                            );
+                        }
+                    }
+                    Ok(result)
+                }
+                (
+                    Some(
+                        method @ ("listWindows" | "getState" | "listActions" | "invoke"
+                        | "performAction" | "setValue"),
+                    ),
+                    Some(_),
+                ) => {
+                    if let Some(result) = current_visual::route(
+                        &mut worlds,
+                        &mut display,
+                        method,
+                        &request.frame["params"],
+                        limit,
+                        &|| request.check(),
+                    ) {
+                        result
+                    } else {
+                        tree::operation(&mut worlds, method, &request.frame["params"], &|| {
+                            request.check()
+                        })
+                    }
+                }
+                (Some("click"), Some(_))
+                    if request.frame["params"]["elementId"].is_string()
+                        && request.frame["params"]["useSystemInput"] != true =>
+                {
+                    tree::operation(&mut worlds, "click", &request.frame["params"], &|| {
+                        request.check()
+                    })
+                }
+                (
+                    Some(
+                        method @ ("click" | "mouseMove" | "toggleMouse" | "typeText" | "pressKey"
+                        | "sendKeyEvent" | "paste"),
+                    ),
+                    Some(_),
+                ) => {
+                    let (result, hint) = dsh_cua_linux_driver::input::route_traced(
+                        &mut worlds,
+                        &mut current_input,
+                        method,
+                        &request.frame["params"],
+                        &|| request.check(),
+                    );
+                    pointer_hint = hint;
+                    result
+                }
+                (Some("screenshot"), Some(_)) => {
+                    let result = if let Some(result) = current_visual::route(
+                        &mut worlds,
+                        &mut display,
+                        "screenshot",
+                        &request.frame["params"],
+                        limit,
+                        &|| request.check(),
+                    ) {
+                        result
+                    } else {
+                        tree::screenshot(&mut worlds, &request.frame["params"], limit, &|| {
+                            request.check()
+                        })
+                    }?;
+                    let response = json!({"id":request.frame["id"],"result":result});
+                    if serde_json::to_vec(&response).map_or(true, |b| b.len() >= limit)
+                        || request.check().is_err()
+                    {
+                        if let Some(handle) = request.frame["params"]["appHandle"].as_str() {
+                            if let Some((_, app)) =
+                                worlds.owner(handle).and_then(|w| w.resolve(handle))
+                            {
+                                app.frame = None;
+                            }
+                        }
+                        request.check()?;
+                        return Err(dsh_cua_linux_driver::capture::LIMIT);
+                    }
+                    Ok(result)
+                }
+                (Some("applicationIcons"), Some(_)) => {
+                    let paths = request.frame["params"]["paths"]
+                        .as_array()
+                        .ok_or(("INVALID_ARGUMENT", "Expected paths"))?;
+                    let mut icons = serde_json::Map::new();
+                    let mut seen = std::collections::HashSet::new();
+                    for path in paths
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|p| seen.insert(*p))
+                    {
+                        request.check()?;
+                        if let Some(icon) =
+                            dsh_cua_linux_driver::artwork::icon(std::path::Path::new(path))
+                        {
+                            icons.insert(path.to_owned(), Value::String(icon));
+                        }
+                    }
+                    Ok(Value::Object(icons))
+                }
+                (Some("getActionSchema"), Some(_)) => Ok(
+                    json!({"type":"object","properties":{"argument":{"not":{}}},"required":[],"additionalProperties":false}),
+                ),
+                (Some(method), Some(_)) => dispatch(method),
+                _ => Err(("INVALID_ARGUMENT", "Expected method and params")),
             };
             if result.is_ok() {
-                if method_name == "launchApp" {
-                    ui.offer_preview(screen.as_ref());
-                } else {
-                    ui.annotate(&mut worlds, screen.as_ref(), params, &|| request.check());
-                    if let Some(hint) = pointer_hint {
-                        ui.pointer(&hint);
-                    }
+                ui.annotate(&mut worlds, params, &|| request.check());
+                if let Some(hint) = pointer_hint {
+                    ui.pointer(&hint);
                 }
             }
             result
@@ -413,13 +317,12 @@ mod tests {
     fn hello_is_bounded_and_keeps_the_first_request() {
         let hello = json!({"type":"hello","protocol":1,"config":{
             "axTimeoutMs":500,"maxResponseBytes":4096,"screenshotTimeoutMs":1000,
-            "indicator":false,"preview":true,"saveScreenCaptureAuthorization":true,
-            "virtualScreen":{"width":800,"height":600}
+            "indicator":false,"saveScreenCaptureAuthorization":true
         }});
         let bytes = format!("{hello}\nrequest\n");
         let mut input = bytes.as_bytes();
         let config = Config::read(&mut input).unwrap();
-        assert!(!config.indicator && config.preview && config.save_screen_capture_authorization);
+        assert!(!config.indicator && config.save_screen_capture_authorization);
         assert_eq!(input, b"request\n");
         assert!(Config::read(&mut hello.to_string().as_bytes()).is_err());
         assert!(Config::read(&mut format!("{}{hello}\n", " ".repeat(8192)).as_bytes()).is_err());
@@ -435,14 +338,8 @@ mod tests {
             frame["config"][key] = bad;
             assert!(Config::read(&mut format!("{frame}\n").as_bytes()).is_err());
         }
-        for removed in [
-            json!({"width":800,"height":600,"theme":true}),
-            json!({"width":800,"height":600,"gtkTheme":"Adwaita:dark"}),
-            json!({"width":800,"height":600,"background":"#000000"}),
-        ] {
-            let mut frame = hello.clone();
-            frame["config"]["virtualScreen"] = removed;
-            assert!(Config::read(&mut format!("{frame}\n").as_bytes()).is_err());
-        }
+        let mut removed = hello.clone();
+        removed["config"]["virtualScreen"] = json!({"width":800,"height":600});
+        assert!(Config::read(&mut format!("{removed}\n").as_bytes()).is_err());
     }
 }

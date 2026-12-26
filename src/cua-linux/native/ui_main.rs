@@ -1,5 +1,5 @@
-//! Independent indicator and preview processes started on a best-effort basis.
-use dsh_cua_linux_driver::ui::{indicator::Indicator, preview::Preview};
+//! Independent indicator process started on a best-effort basis.
+use dsh_cua_linux_driver::ui::indicator::Indicator;
 use std::{
     path::Path,
     sync::{atomic::AtomicBool, Arc},
@@ -17,19 +17,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             indicator.close();
             Ok(())
         }
-        Some("preview") if (5..=6).contains(&args.len()) => {
-            let width: i64 = args[3].parse()?;
-            let height: i64 = args[4].parse()?;
-            let control = args.get(5).map(|path| Path::new(path.as_str()));
-            let mut preview = Preview::new(&args[1], &args[2], width, height, control)?;
-            preview.run(&stop)?;
-            preview.close();
-            Ok(())
-        }
-        _ => Err(
-            "usage: dsh-cua-ui indicator SOCKET | preview DISPLAY RUNTIME WIDTH HEIGHT [CONTROL]"
-                .into(),
-        ),
+        _ => Err("usage: dsh-cua-ui indicator SOCKET".into()),
     }
 }
 

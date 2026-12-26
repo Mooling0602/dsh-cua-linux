@@ -1,7 +1,6 @@
 use crate::{
     apps::Failure,
     atspi::{Bus, ACCESSIBLE, ROOT},
-    visual::Source,
     world::{digest, nonce, Target, Worlds},
 };
 use serde_json::{json, Value};
@@ -357,47 +356,6 @@ impl Client<'_> {
     }
 }
 
-pub(crate) fn center(
-    bus: &Bus,
-    peer: &str,
-    epoch: u64,
-    snapshot: Option<&Snapshot>,
-    p: &Value,
-    check: Check<'_>,
-) -> Result<(f64, f64), Failure> {
-    let client = Client {
-        bus,
-        peer,
-        epoch,
-        check,
-    };
-    let (node, path) = client.validated(p, snapshot.ok_or(STALE)?)?;
-    let root = node.chain.first().ok_or(STALE)?;
-    let epoch = epoch.to_string();
-    if root == ROOT || p["windowId"] != digest(&[&bus.id, peer, root, &epoch]) {
-        return Err(STALE);
-    }
-    let (x, y, w, h): (i32, i32, i32, i32) = bus
-        .connection
-        .call_method(
-            Some(peer),
-            path,
-            Some("org.a11y.atspi.Component"),
-            "GetExtents",
-            &1u32,
-        )
-        .and_then(|m| m.body().deserialize())
-        .map_err(|_| crate::capture::CHANGED)?;
-    check()?;
-    if w <= 0 || h <= 0 {
-        return Err(crate::capture::CHANGED);
-    }
-    Ok((
-        f64::from(x) + f64::from(w) / 2.,
-        f64::from(y) + f64::from(h) / 2.,
-    ))
-}
-
 pub(crate) fn window_rows(
     bus: &Bus,
     peer: &str,
@@ -414,34 +372,6 @@ pub(crate) fn window_rows(
     .into_iter()
     .map(|w| w.row)
     .collect())
-}
-
-pub(crate) fn input_window(
-    bus: &Bus,
-    peer: &str,
-    epoch: u64,
-    name: &str,
-    focused: &crate::capture::Placement,
-    check: Check<'_>,
-) -> Result<Value, Failure> {
-    let windows = Client {
-        bus,
-        peer,
-        epoch,
-        check,
-    }
-    .windows(name)?;
-    let mut candidates = windows.into_iter().filter(|w| {
-        w.row["isOnScreen"] == true
-            && w.row["title"] == focused.title
-            && w.row["bounds"]["width"] == focused.width
-            && w.row["bounds"]["height"] == focused.height
-    });
-    candidates
-        .next()
-        .filter(|_| candidates.next().is_none())
-        .map(|w| w.row)
-        .ok_or(crate::capture::CHANGED)
 }
 
 /// Keep the full pre/post comparison: the picker may move or obscure the window.
@@ -471,15 +401,13 @@ fn verify_portal_window(before: &Value, after: Result<Value, Failure>) -> Result
 
 pub fn screenshot(
     worlds: &mut Worlds<Bus, Snapshot, crate::capture::Frame>,
-    session: Option<&crate::session::Session>,
     p: &Value,
     limit: usize,
     check: Check<'_>,
 ) -> Result<Value, Failure> {
-    use crate::{capture, world::WorldId};
+    use crate::capture;
     let handle = p["appHandle"].as_str().ok_or(ACCESS)?;
     let world = worlds.owner(handle).ok_or(ACCESS)?;
-    let id = world.id();
     let (bus, app) = world.resolve(handle).ok_or(ACCESS)?;
     app.frame = None;
     let Target::Atspi {
@@ -524,50 +452,26 @@ pub fn screenshot(
         Ok(item.row.clone())
     };
     let row = locate()?;
-    if id == WorldId::CurrentDesktop {
-        let dimension = |k: &str| {
-            row["bounds"][k]
-                .as_i64()
-                .and_then(|n| i32::try_from(n).ok())
-                .ok_or(capture::CHANGED)
-        };
-        let bytes =
-            crate::portal::capture((dimension("width")?, dimension("height")?), limit, check)?;
-        let result = capture::screenshot(&bytes, &row)?;
-        verify_portal_window(&row, locate())?;
-        return Ok(result);
-    }
-    let session = session.ok_or(LOST)?;
-    let placement = capture::resolve(&session.windows(check)?, *pid, &row)?;
-    let bytes = crate::visual::Source::capture(session, &placement, limit, check)?;
-    let mut captured = row.clone();
-    captured["bounds"] = placement.bounds();
-    let result = capture::screenshot(&bytes, &captured)?;
-    let again = locate()?;
-    let after = capture::resolve(&session.windows(check)?, *pid, &again)?;
-    if row != again || after != placement {
-        return Err(capture::CHANGED);
-    }
-    check()?;
-    app.frame = Some(capture::Frame {
-        world: id,
-        window: row["windowId"].as_str().ok_or(capture::CHANGED)?.into(),
-        placement,
-        bounds: row["bounds"].clone(),
-    });
+    let dimension = |k: &str| {
+        row["bounds"][k]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or(capture::CHANGED)
+    };
+    let bytes = crate::portal::capture((dimension("width")?, dimension("height")?), limit, check)?;
+    let result = capture::screenshot(&bytes, &row)?;
+    verify_portal_window(&row, locate())?;
     Ok(result)
 }
 
 pub fn operation<F>(
     worlds: &mut Worlds<Bus, Snapshot, F>,
-    session: Option<&crate::session::Session>,
     method: &str,
     p: &Value,
     check: Check<'_>,
 ) -> Result<Value, Failure> {
     let handle = p["appHandle"].as_str().ok_or(ACCESS)?;
     let world = worlds.owner(handle).ok_or(ACCESS)?;
-    let world_id = world.id();
     let (bus, app) = world.resolve(handle).ok_or(ACCESS)?;
     if method == "getState" {
         app.snapshot = None;
@@ -615,13 +519,7 @@ pub fn operation<F>(
         )),
     }?;
     if matches!(method, "listWindows" | "getState") {
-        use crate::{capture, world::WorldId};
-        let placements = match world_id {
-            WorldId::CurrentDesktop => capture::windows(check).ok(),
-            WorldId::VirtualScreen => {
-                session.and_then(|session| crate::visual::Source::windows(session, check).ok())
-            }
-        };
+        let placements = crate::capture::windows(check).ok();
         if let Some(placements) = placements {
             align_bounds(&mut result, *pid, &placements);
         }

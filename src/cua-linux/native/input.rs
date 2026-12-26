@@ -1,5 +1,6 @@
 //! Validate entire input requests before opening a device or moving a pointer.
-use crate::{apps::Failure, seat::INVALID};
+use crate::apps::Failure;
+pub const INVALID: Failure = ("INVALID_ARGUMENT", "Unsupported key or text");
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -12,6 +13,10 @@ pub enum Action<'a> {
     },
     Button(u32, bool),
     Move,
+    MoveBy {
+        dx: i32,
+        dy: i32,
+    },
     Click {
         button: u32,
         count: u64,
@@ -22,13 +27,6 @@ pub enum Action<'a> {
 /// The only two pointer coordinate systems that may reach a device.
 #[derive(Debug, PartialEq)]
 pub enum Pointer {
-    /// Virtual Screen pixels inside its own fixed layout.
-    Absolute {
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-    },
     /// Current Desktop position as a fraction of the union of enabled outputs.
     Fraction(f64, f64),
 }
@@ -46,42 +44,7 @@ pub trait InputDevice {
     fn press_button(&mut self, code: u32, down: bool) -> Result<(), Failure>;
     fn ensure_unpressed(&self, code: u32) -> Result<(), Failure>;
     fn move_pointer(&mut self, position: Pointer) -> Result<(), Failure>;
-}
-
-impl InputDevice for crate::seat::Seat {
-    fn press_key(&mut self, code: u32, down: bool, mask: u32) -> Result<(), Failure> {
-        crate::seat::Seat::key(self, code, down, mask)
-    }
-    fn tap_key(
-        &mut self,
-        code: u32,
-        mask: u32,
-        _check: crate::capture::Check<'_>,
-    ) -> Result<(), Failure> {
-        self.ensure_free(code)?;
-        let down = crate::seat::Seat::key(self, code, true, mask);
-        down.and(crate::seat::Seat::key(self, code, false, mask))
-    }
-    fn write_text(&mut self, text: &str, check: crate::capture::Check<'_>) -> Result<(), Failure> {
-        crate::seat::Seat::type_text(self, text, check)
-    }
-    fn press_button(&mut self, code: u32, down: bool) -> Result<(), Failure> {
-        crate::seat::Seat::button(self, code, down)
-    }
-    fn ensure_unpressed(&self, code: u32) -> Result<(), Failure> {
-        crate::seat::Seat::ensure_free(self, code)
-    }
-    fn move_pointer(&mut self, position: Pointer) -> Result<(), Failure> {
-        match position {
-            Pointer::Absolute {
-                x,
-                y,
-                width,
-                height,
-            } => crate::seat::Seat::motion(self, x, y, width, height),
-            Pointer::Fraction(..) => Err(INVALID),
-        }
-    }
+    fn move_pointer_by(&mut self, dx: i32, dy: i32) -> Result<(), Failure>;
 }
 
 impl InputDevice for crate::uinput::Device {
@@ -108,8 +71,10 @@ impl InputDevice for crate::uinput::Device {
     fn move_pointer(&mut self, position: Pointer) -> Result<(), Failure> {
         match position {
             Pointer::Fraction(fx, fy) => crate::uinput::Device::motion(self, fx, fy),
-            Pointer::Absolute { .. } => Err(INVALID),
         }
+    }
+    fn move_pointer_by(&mut self, dx: i32, dy: i32) -> Result<(), Failure> {
+        crate::uinput::Device::motion_by(self, dx, dy)
     }
 }
 
@@ -144,6 +109,15 @@ fn execute(
         Action::Button(code, down) => {
             device.press_button(code, down)?;
             Ok(json!({"dispatched": true}))
+        }
+        Action::MoveBy { dx, dy } => {
+            check()?;
+            device.move_pointer_by(dx, dy)?;
+            Ok(json!({
+                "dispatched": true,
+                "hoverRoute": "system-pointer",
+                "systemPointerMoved": dx != 0 || dy != 0
+            }))
         }
         Action::Move | Action::Click { .. } => {
             let position = pointer.ok_or(crate::capture::REQUIRED)?;
@@ -266,7 +240,55 @@ pub fn parse<'a>(method: &str, p: &'a Value) -> Result<Action<'a>, Failure> {
             }
         }
         "toggleMouse" => Action::Button(button()?, direction()?),
-        "mouseMove" => Action::Move,
+        "mouseMove" => match p.get("moveBy") {
+            None => Action::Move,
+            Some(Value::Bool(true)) => {
+                const BAD: Failure = (
+                    "INVALID_ARGUMENT",
+                    "moveBy requires signed 32-bit [dx, dy] for one window",
+                );
+                if [
+                    "appHandle",
+                    "windowId",
+                    "x",
+                    "y",
+                    "moveBy",
+                    "useSystemInput",
+                ]
+                .iter()
+                .any(|key| p.get(*key).is_none())
+                    || p.as_object().is_some_and(|p| {
+                        p.keys().any(|key| {
+                            ![
+                                "appHandle",
+                                "windowId",
+                                "x",
+                                "y",
+                                "moveBy",
+                                "useSystemInput",
+                            ]
+                            .contains(&key.as_str())
+                        })
+                    })
+                    || !p["windowId"]
+                        .as_str()
+                        .is_some_and(|window| !window.is_empty())
+                {
+                    return Err(BAD);
+                }
+                let signed = |key: &str| -> Result<i32, Failure> {
+                    p[key]
+                        .as_i64()
+                        .and_then(|value| i32::try_from(value).ok())
+                        .ok_or(BAD)
+                };
+                Action::MoveBy {
+                    dx: signed("x")?,
+                    dy: signed("y")?,
+                }
+            }
+            Some(_) => return Err(("INVALID_ARGUMENT", "moveBy must be true")),
+        },
         "click" => {
             let number =
                 |k: &str, default| p.get(k).map_or(Ok(default), |v| v.as_u64().ok_or(INVALID));
@@ -296,167 +318,91 @@ pub struct PointerHint {
 
 pub fn route(
     worlds: &mut crate::launch::Registry,
-    screen: Option<&mut crate::session::Session>,
     current: &mut Option<crate::uinput::Device>,
     method: &str,
     p: &Value,
     check: crate::capture::Check<'_>,
 ) -> Result<Value, Failure> {
-    route_traced(worlds, screen, current, method, p, check).0
+    route_traced(worlds, current, method, p, check).0
 }
 
 /// Like `route`, also returning the optional indicator hint after a
 /// successful dispatch. The hint never influences whether the input ran.
 pub fn route_traced(
     worlds: &mut crate::launch::Registry,
-    screen: Option<&mut crate::session::Session>,
     current: &mut Option<crate::uinput::Device>,
     method: &str,
     p: &Value,
     check: crate::capture::Check<'_>,
 ) -> (Result<Value, Failure>, Option<PointerHint>) {
     let mut hint = None;
-    let result = route_internal(worlds, screen, current, method, p, check, &mut hint);
+    let result = route_internal(worlds, current, method, p, check, &mut hint);
     (result, hint)
 }
 
 fn route_internal(
     worlds: &mut crate::launch::Registry,
-    screen: Option<&mut crate::session::Session>,
     current: &mut Option<crate::uinput::Device>,
     method: &str,
     p: &Value,
     check: crate::capture::Check<'_>,
     hint: &mut Option<PointerHint>,
 ) -> Result<Value, Failure> {
-    use crate::{
-        capture, visual,
-        world::{Target, WorldId},
-    };
+    use crate::{capture, world::Target};
     const ACCESS: Failure = ("APP_ACCESS_REQUIRED", "Select the application first");
-    const LOST: Failure = ("APP_ACCESS_REVOKED", "Select the application again");
-    const UNAVAILABLE: Failure = ("UNSUPPORTED_OPERATION", "Input device unavailable");
     let h = p["appHandle"].as_str().ok_or(ACCESS)?;
     let owner = worlds.owner(h).ok_or(ACCESS)?;
-    let id = owner.id();
     let (bus, app) = owner.resolve(h).ok_or(ACCESS)?;
-    let frame = app.frame.take();
     if matches!(app.target, Target::Pending { .. }) {
         return Err(ACCESS);
     }
-    if id == WorldId::CurrentDesktop && p["useSystemInput"].as_bool() != Some(true) {
+    if p["useSystemInput"].as_bool() != Some(true) {
         return Err((
             "UNSUPPORTED_OPERATION",
             "System input is not enabled for this session",
         ));
     }
     let action = parse(method, p)?;
-    if id == WorldId::CurrentDesktop
-        && matches!(action, Action::Text(text) if !crate::uinput::printable_ascii(text))
-    {
+    if matches!(action, Action::Text(text) if !crate::uinput::printable_ascii(text)) {
         return Err(INVALID);
     }
+    if matches!(action, Action::MoveBy { .. }) && matches!(app.target, Target::DesktopVisual { .. })
+    {
+        let window = p["windowId"].as_str().ok_or((
+            "INVALID_ARGUMENT",
+            "moveBy requires one selected display window",
+        ))?;
+        if window != crate::current_visual::window_id(&app.authorization, app.epoch) {
+            return Err((
+                "WINDOW_NOT_FOUND",
+                "Select the current display window for relative motion",
+            ));
+        }
+    }
+    // Relative motion neither needs nor consumes a screenshot frame.
+    let frame = if matches!(action, Action::MoveBy { .. }) {
+        None
+    } else {
+        app.frame.take()
+    };
     let pointer_needed = matches!(action, Action::Move | Action::Click { .. });
     if pointer_needed && frame.is_none() {
         return Err(capture::REQUIRED);
     }
-    match id {
-        WorldId::VirtualScreen => {
-            let s = screen.ok_or(LOST)?;
-            let focused = s.focused(check)?;
-            let row = match &app.target {
-                Target::Visual { .. } => {
-                    if visual::verify(&app.target)? != focused.pid {
-                        return Err(capture::CHANGED);
-                    }
-                    visual::contract(id, &app.authorization, &app.name, app.epoch, &focused)
-                }
-                Target::Atspi {
-                    peer,
-                    pid,
-                    executable,
-                    ..
-                } => {
-                    let bus = bus.ok_or(LOST)?;
-                    if bus.identity(peer) != Some((*pid, executable.clone())) {
-                        return Err(LOST);
-                    }
-                    if *pid != focused.pid {
-                        return Err(capture::CHANGED);
-                    }
-                    crate::tree::input_window(bus, peer, app.epoch, &app.name, &focused, check)?
-                }
-                Target::Pending { .. } | Target::DesktopVisual { .. } => return Err(ACCESS),
-            };
-            if !p["windowId"].is_null() && p["windowId"] != row["windowId"] {
-                return Err(capture::CHANGED);
-            }
-            let pointer = if pointer_needed {
-                let f = frame.as_ref().ok_or(capture::REQUIRED)?;
-                if f.world != id
-                    || row["windowId"] != f.window.as_str()
-                    || f.placement != focused
-                    || f.bounds != row["bounds"]
-                {
-                    return Err(capture::REQUIRED);
-                }
-                let (x, y) = if p.get("elementId").is_some() {
-                    let Target::Atspi { peer, .. } = &app.target else {
-                        return Err(UNAVAILABLE);
-                    };
-                    let (x, y) = crate::tree::center(
-                        bus.ok_or(LOST)?,
-                        peer,
-                        app.epoch,
-                        app.snapshot.as_ref(),
-                        p,
-                        check,
-                    )?;
-                    if !(0.0..f64::from(focused.width)).contains(&x)
-                        || !(0.0..f64::from(focused.height)).contains(&y)
-                    {
-                        return Err(capture::CHANGED);
-                    }
-                    (x + f64::from(focused.x), y + f64::from(focused.y))
-                } else {
-                    f.point(p, id, &focused, &row["bounds"])?
-                };
-                if x < 0. || y < 0. {
-                    return Err(capture::CHANGED);
-                }
-                Some(Pointer::Absolute {
-                    x: x as u32,
-                    y: y as u32,
-                    width: s.width,
-                    height: s.height,
-                })
-            } else {
-                None
-            };
-            check()?;
-            let seat = s.seat.as_mut().ok_or(UNAVAILABLE)?;
-            let click = virtual_click_hint(&app.target, action, pointer.as_ref());
-            let result = execute(seat, action, pointer, check)?;
-            *hint = click;
-            Ok(result)
-        }
-        WorldId::CurrentDesktop => {
-            if matches!(app.target, Target::DesktopVisual { .. }) {
-                route_desktop_visual(frame, action, pointer_needed, p, current, hint, check)
-            } else {
-                route_current(
-                    bus,
-                    app,
-                    frame,
-                    action,
-                    pointer_needed,
-                    p,
-                    current,
-                    hint,
-                    check,
-                )
-            }
-        }
+    if matches!(app.target, Target::DesktopVisual { .. }) {
+        route_desktop_visual(frame, action, pointer_needed, p, current, hint, check)
+    } else {
+        route_current(
+            bus,
+            app,
+            frame,
+            action,
+            pointer_needed,
+            p,
+            current,
+            hint,
+            check,
+        )
     }
 }
 
@@ -500,27 +446,6 @@ fn route_desktop_visual(
         }
     }
     result
-}
-
-fn virtual_click_hint(
-    target: &crate::world::Target,
-    action: Action<'_>,
-    pointer: Option<&Pointer>,
-) -> Option<PointerHint> {
-    let (
-        crate::world::Target::Visual { .. },
-        Action::Click { .. },
-        Some(Pointer::Absolute { x, y, .. }),
-    ) = (target, action, pointer)
-    else {
-        return None;
-    };
-    Some(PointerHint {
-        world: crate::world::WorldId::VirtualScreen,
-        x: f64::from(*x),
-        y: f64::from(*y),
-        action: "click",
-    })
 }
 
 fn desktop_visual_pointer(
@@ -572,12 +497,6 @@ fn route_current(
         return Err(crate::capture::REQUIRED);
     }
     let (pid, peer, executable) = match &app.target {
-        Target::Visual { .. } => {
-            return Err((
-                "UNSUPPORTED_OPERATION",
-                "System input requires an accessibility window",
-            ));
-        }
         Target::Atspi {
             peer,
             pid,
@@ -634,6 +553,7 @@ mod tests {
         Tap(u32, u32),
         Button(u32, bool),
         Move(Pointer),
+        MoveBy(i32, i32),
         Text(String),
     }
     #[derive(Default)]
@@ -686,58 +606,16 @@ mod tests {
             self.events.push(Ev::Move(position));
             Ok(())
         }
-    }
-    #[test]
-    fn only_virtual_visual_clicks_get_preview_feedback() {
-        use crate::world::{Target, WorldId};
-        let visual = Target::Visual {
-            pid: 1,
-            start_ticks: 1,
-            executable: "app".into(),
-            app: "app".into(),
-        };
-        let atspi = Target::Atspi {
-            pid: 1,
-            executable: "app".into(),
-            peer: ":1.2".into(),
-            path: "/".into(),
-        };
-        let pointer = Pointer::Absolute {
-            x: 122,
-            y: 77,
-            width: 800,
-            height: 600,
-        };
-        let click = Action::Click {
-            button: 272,
-            count: 1,
-            hold_ms: 20,
-        };
-        assert_eq!(
-            virtual_click_hint(&visual, click, Some(&pointer)),
-            Some(PointerHint {
-                world: WorldId::VirtualScreen,
-                x: 122.,
-                y: 77.,
-                action: "click",
-            })
-        );
-        assert_eq!(virtual_click_hint(&atspi, click, Some(&pointer)), None);
-        assert_eq!(
-            virtual_click_hint(&visual, Action::Move, Some(&pointer)),
-            None
-        );
+        fn move_pointer_by(&mut self, dx: i32, dy: i32) -> Result<(), Failure> {
+            self.events.push(Ev::MoveBy(dx, dy));
+            Ok(())
+        }
     }
     #[test]
     fn one_shot_pointer_and_cancel_release() {
         use Ev::*;
         let mut d = Fake::default();
-        let pos = || Pointer::Absolute {
-            x: 10,
-            y: 20,
-            width: 100,
-            height: 100,
-        };
+        let pos = || Pointer::Fraction(0.1, 0.2);
         let click = Action::Click {
             button: 272,
             count: 2,
@@ -802,8 +680,8 @@ mod tests {
         );
         assert!(d.held.is_empty());
         d.events.clear();
-        execute(&mut d, Action::Text("虚拟屏"), None, &|| Ok(())).unwrap();
-        assert_eq!(d.events, [Text("虚拟屏".into())]);
+        execute(&mut d, Action::Text("示例文字"), None, &|| Ok(())).unwrap();
+        assert_eq!(d.events, [Text("示例文字".into())]);
     }
     #[test]
     fn current_rejects_non_ascii_and_missing_bus_without_opening_device() {
@@ -824,14 +702,14 @@ mod tests {
             .unwrap();
         let mut current: Option<crate::uinput::Device> = None;
         let check = || panic!("must reject before backend access");
-        let p = json!({"appHandle":h,"text":"虚拟屏","useSystemInput":true});
+        let p = json!({"appHandle":h,"text":"示例文字","useSystemInput":true});
         assert_eq!(
-            route(&mut worlds, None, &mut current, "typeText", &p, &check),
+            route(&mut worlds, &mut current, "typeText", &p, &check),
             Err(INVALID)
         );
         let p = json!({"appHandle":h,"text":"ok","useSystemInput":true});
         assert_eq!(
-            route(&mut worlds, None, &mut current, "typeText", &p, &check)
+            route(&mut worlds, &mut current, "typeText", &p, &check)
                 .unwrap_err()
                 .0,
             "APP_ACCESS_REVOKED"
@@ -876,14 +754,9 @@ mod tests {
         let button =
             json!({"appHandle":h,"mouseButton":"left","direction":"down","useSystemInput":true});
         assert_eq!(
-            route(
-                &mut worlds,
-                None,
-                &mut None,
-                "toggleMouse",
-                &button,
-                &|| panic!("unexpected backend access")
-            ),
+            route(&mut worlds, &mut None, "toggleMouse", &button, &|| panic!(
+                "unexpected backend access"
+            )),
             Err(crate::capture::REQUIRED)
         );
         for flag in [
@@ -895,7 +768,7 @@ mod tests {
         ] {
             let p = json!({"appHandle":h,"x":1,"y":2,"useSystemInput":flag});
             let mut current = None;
-            let err = route(&mut worlds, None, &mut current, "click", &p, &|| {
+            let err = route(&mut worlds, &mut current, "click", &p, &|| {
                 panic!("unexpected backend access")
             })
             .unwrap_err();
@@ -946,6 +819,82 @@ mod tests {
     }
 
     #[test]
+    fn move_by_requires_exact_int32_delta_for_one_window_without_extra_options() {
+        let valid = json!({
+            "appHandle": "app",
+            "windowId": "win",
+            "x": -2147483648,
+            "y": 2147483647,
+            "moveBy": true,
+            "useSystemInput": true
+        });
+        assert_eq!(
+            parse("mouseMove", &valid),
+            Ok(Action::MoveBy {
+                dx: i32::MIN,
+                dy: i32::MAX
+            })
+        );
+        assert_eq!(
+            parse("mouseMove", &json!({"x": 1, "y": 2})),
+            Ok(Action::Move)
+        );
+        for bad in [
+            json!({"appHandle":"app","windowId":"win","x":1,"y":2,"moveBy":false}),
+            json!({"appHandle":"app","windowId":"win","x":1,"y":2,"moveBy":"true"}),
+            json!({"appHandle":"app","windowId":"win","x":1,"y":2,"moveBy":1}),
+            json!({"appHandle":"app","windowId":"","x":1,"y":2,"moveBy":true}),
+            json!({"appHandle":"app","x":1,"y":2,"moveBy":true}),
+            json!({"appHandle":"app","windowId":"win","y":2,"moveBy":true}),
+            json!({"appHandle":"app","windowId":"win","x":2,"moveBy":true}),
+            json!({"appHandle":"app","windowId":"win","x":-2147483649_i64,"y":0,"moveBy":true}),
+            json!({"appHandle":"app","windowId":"win","x":0,"y":2147483648_i64,"moveBy":true}),
+            json!({"appHandle":"app","windowId":"win","x":1.5,"y":2,"moveBy":true}),
+            json!({"appHandle":"app","windowId":"win","x":"1","y":2,"moveBy":true}),
+            json!({"appHandle":"app","windowId":"win","x":1,"y":2,"moveBy":true,"normalized":false}),
+            json!({"appHandle":"app","windowId":"win","x":1,"y":2,"moveBy":true,"relative":false}),
+            json!({"appHandle":"app","windowId":"win","x":1,"y":2,"moveBy":true,"elementId":"e"}),
+            json!({"appHandle":"app","windowId":"win","x":1,"y":2,"moveBy":true,"snapshotId":"s"}),
+        ] {
+            assert!(parse("mouseMove", &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn move_by_reports_signed_motion_without_a_pointer_position() {
+        use Ev::*;
+        let mut d = Fake::default();
+        assert_eq!(
+            execute(&mut d, Action::MoveBy { dx: -8, dy: 3 }, None, &|| Ok(())),
+            Ok(json!({
+                "dispatched": true,
+                "hoverRoute": "system-pointer",
+                "systemPointerMoved": true
+            }))
+        );
+        assert_eq!(d.events, [MoveBy(-8, 3)]);
+        d.events.clear();
+        assert_eq!(
+            execute(&mut d, Action::MoveBy { dx: 0, dy: 0 }, None, &|| Ok(())),
+            Ok(json!({
+                "dispatched": true,
+                "hoverRoute": "system-pointer",
+                "systemPointerMoved": false
+            }))
+        );
+        assert_eq!(d.events, [MoveBy(0, 0)]);
+        d.events.clear();
+        assert_eq!(
+            execute(&mut d, Action::MoveBy { dx: 5, dy: 2 }, None, &|| Err((
+                "TIMEOUT",
+                "Cancelled"
+            ))),
+            Err(("TIMEOUT", "Cancelled"))
+        );
+        assert!(d.events.is_empty());
+    }
+
+    #[test]
     fn current_visual_input_requires_explicit_gate_and_fresh_frame_before_device() {
         use crate::{launch::Registry, world::Target};
         let mut worlds = Registry::default();
@@ -973,7 +922,7 @@ mod tests {
                 p["useSystemInput"] = value;
             }
             assert_eq!(
-                route(&mut worlds, None, &mut current, "pressKey", &p, &no_backend)
+                route(&mut worlds, &mut current, "pressKey", &p, &no_backend)
                     .unwrap_err()
                     .0,
                 "UNSUPPORTED_OPERATION"
@@ -982,14 +931,51 @@ mod tests {
         for method in ["click", "mouseMove"] {
             let p = json!({"appHandle":handle,"x":10,"y":20,"useSystemInput":true,"windowId":"display"});
             assert_eq!(
-                route(&mut worlds, None, &mut current, method, &p, &no_backend),
+                route(&mut worlds, &mut current, method, &p, &no_backend),
                 Err(crate::capture::REQUIRED)
             );
         }
         let p = json!({"appHandle":handle,"text":"文字","useSystemInput":true});
         assert_eq!(
-            route(&mut worlds, None, &mut current, "typeText", &p, &no_backend),
+            route(&mut worlds, &mut current, "typeText", &p, &no_backend),
             Err(INVALID)
+        );
+        assert!(current.is_none());
+    }
+
+    #[test]
+    fn visual_move_by_requires_the_current_display_window_without_a_frame() {
+        use crate::{launch::Registry, world::Target};
+        let mut worlds = Registry::default();
+        let handle = worlds
+            .current
+            .select(
+                Target::DesktopVisual {
+                    app_id: "editor".into(),
+                    title: "Draft".into(),
+                },
+                "Draft".into(),
+                "locator",
+            )
+            .unwrap();
+        let mut current: Option<crate::uinput::Device> = None;
+        let no_backend = || panic!("frame or device cannot be touched before window validation");
+        for p in [
+            json!({"appHandle":handle,"x":1,"y":2,"moveBy":true,"useSystemInput":true}),
+            json!({"appHandle":handle,"windowId":"foreign","x":1,"y":2,"moveBy":true,"useSystemInput":true}),
+        ] {
+            let error = route(&mut worlds, &mut current, "mouseMove", &p, &no_backend).unwrap_err();
+            assert!(
+                matches!(error.0, "INVALID_ARGUMENT" | "WINDOW_NOT_FOUND"),
+                "{error:?}"
+            );
+        }
+        let p = json!({"appHandle":handle,"windowId":"foreign","x":1,"y":2,"moveBy":true});
+        assert_eq!(
+            route(&mut worlds, &mut current, "mouseMove", &p, &no_backend)
+                .unwrap_err()
+                .0,
+            "UNSUPPORTED_OPERATION"
         );
         assert!(current.is_none());
     }

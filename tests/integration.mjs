@@ -58,12 +58,12 @@ async function exercise(ctx) {
   // a private desktop and bus do not isolate files or kernel input devices.
   await ctx.plugin((await load('dsh-sandbox-policy')).default, { workspaceRoot: home, mode: 'danger-full-access' })
   const options = { blockSystemInput: true, ...(mode === '--private-focus'
-    ? { indicator: false, preview: false } : {}) }
+    ? { indicator: false } : {}) }
   const standard = await ctx.plugin(plugin, options)
   const program = await ctx.agents.create({ sessionId: 'cua-linux-standard', meta: { cwd: home } })
   assert(ctx.tools.get('cua_run_code', program.agent), 'Missing standard CUA tool')
   const code = `const caps = await cua.getCapabilities(); const apps = await cua.listApps();
-    if (caps.platform === 'linux' && apps.some(app => app.pid === ${selector})) inspect('linux-atspi-ready')`
+    if (caps.platform === 'linux' && apps.some(app => app.pid === ${selector} && app.id.startsWith('at-spi:'))) inspect('linux-atspi-ready')`
   const batch = await ctx.tools.execute({
     agent: program.agent, signal: AbortSignal.timeout(15000), calls: [{
       type: 'tool-call', id: 'linux-standard', name: 'cua_run_code',
@@ -125,14 +125,16 @@ async function exercise(ctx) {
   assert.equal(typeof caps.permissions.screenRecording, 'boolean')
   assert.equal(caps.permissions.systemInput, undefined)
   const apps = NativeAppsResult.parse(await call(first.agent, 'listApps'))
-  assert(apps.some(app => app.pid === Number(selector)), `Fixture PID ${selector} not in listApps`)
-  await call(first.agent, 'getApp', { selector }, /APP_ACCESS_DENIED/)
+  const fixture = apps.find(app => app.pid === Number(selector) && app.id.startsWith('at-spi:'))
+  assert(fixture, `Route-qualified AT-SPI row for fixture PID ${selector} not in listApps`)
+  const fixtureSelector = fixture.id
+  await call(first.agent, 'getApp', { selector: fixtureSelector }, /APP_ACCESS_DENIED/)
   assert.equal(prompts, 1)
   await first.dispose()
 
   const second = await ctx.agents.create({ sessionId: 'cua-linux-approved' })
   const { agent } = second
-  const { appHandle } = await call(agent, 'getApp', { selector })
+  const { appHandle } = await call(agent, 'getApp', { selector: fixtureSelector })
   assert.equal(prompts, 2)
   const windows = await call(agent, 'listWindows', { appHandle })
   assert.equal(windows.length, 1, 'Expected exactly one fixture window')

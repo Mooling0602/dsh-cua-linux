@@ -3,4 +3,5 @@
 /node_modules/
 /dist/
 /src/cua-linux/dist/
+/src/cua-linux/lib/
 /.verify-provider*/

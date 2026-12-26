@@ -306,7 +306,7 @@ mod tests {
     #[zbus::interface(name = "org.a11y.atspi.EditableText")]
     impl Editable {
         fn set_text_contents(&self, value: &str) -> bool {
-            value == "虚拟屏"
+            value == "示例文字"
         }
     }
     fn fixture(name: &str, active: bool) -> (Daemon, Connection, Bus) {
@@ -361,7 +361,7 @@ mod tests {
             .select(row.target, row.name, &row.id)
             .unwrap();
         let mut call =
-            |method, p: &serde_json::Value| operation(&mut worlds, None, method, p, &|| Ok(()));
+            |method, p: &serde_json::Value| operation(&mut worlds, method, p, &|| Ok(()));
         let mut p = json!({"appHandle":handle,"details":true});
         let windows = call("listWindows", &p).unwrap();
         assert_eq!(windows.as_array().unwrap().len(), 1);
@@ -381,55 +381,15 @@ mod tests {
         assert_eq!(call("invoke", &p).unwrap()["dispatched"], true);
         p["action"] = json!("action2");
         assert_eq!(call("performAction", &p).unwrap()["dispatched"], false);
-        p["value"] = json!("虚拟屏");
+        p["value"] = json!("示例文字");
         assert_eq!(call("setValue", &p).unwrap()["dispatched"], true);
-        let (bus, app) = worlds.current.resolve(&handle).unwrap();
-        let crate::world::Target::Atspi { peer, .. } = &app.target else {
-            panic!()
-        };
-        let center = |params| {
-            crate::tree::center(
-                bus.unwrap(),
-                peer,
-                app.epoch,
-                app.snapshot.as_ref(),
-                params,
-                &|| Ok(()),
-            )
-        };
-        assert_eq!(center(&p), Ok((10.5, 25.)));
         let mut wrong = p.clone();
         wrong["windowId"] = json!("wrong");
-        assert_eq!(center(&wrong).unwrap_err().0, "STALE_SNAPSHOT");
         let mut call =
-            |method, p: &serde_json::Value| operation(&mut worlds, None, method, p, &|| Ok(()));
+            |method, p: &serde_json::Value| operation(&mut worlds, method, p, &|| Ok(()));
         assert_eq!(call("invoke", &wrong).unwrap_err().0, "STALE_SNAPSHOT");
         assert_eq!(call("getState", &wrong).unwrap_err().0, "WINDOW_NOT_FOUND");
         assert_eq!(call("invoke", &p).unwrap_err().0, "STALE_SNAPSHOT");
-    }
-    #[test]
-    #[ignore = "requires private dbus-daemon"]
-    fn independent_registries() {
-        let (_a, server_a, a) = fixture("First", false);
-        let (_b, server_b, b) = fixture("Second", false);
-        assert_eq!(server_a.unique_name(), server_b.unique_name());
-        let mut worlds = crate::world::Worlds::<Bus, (), ()>::default();
-        worlds.current.connect(a);
-        worlds.virtual_screen.connect(b);
-        let list = running(&mut worlds.current, &|| Ok(())).unwrap();
-        let other = running(&mut worlds.virtual_screen, &|| Ok(())).unwrap();
-        assert_eq!((list.len(), other.len()), (1, 1));
-        assert_eq!(list[0].name, "First");
-        assert_eq!(other[0].name, "Second");
-        assert_eq!(list[0].pid, std::process::id());
-        assert_ne!(list[0].id, other[0].id);
-        drop(_b);
-        assert!(roots(&mut worlds.virtual_screen).is_none());
-        assert!(worlds.virtual_screen.bus().is_none());
-        assert_eq!(
-            running(&mut worlds.current, &|| Ok(())).unwrap()[0].id,
-            list[0].id
-        );
     }
     #[test]
     #[ignore = "requires private dbus-daemon"]
@@ -456,9 +416,9 @@ mod tests {
             app_id: "Editor".into(),
             title: row.name.clone(),
         };
-        for (target, current, other) in [
-            (row.target, Interaction::Atspi, Interaction::Visual),
-            (locator, Interaction::Visual, Interaction::Atspi),
+        for (target, current) in [
+            (row.target, Interaction::Atspi),
+            (locator, Interaction::Visual),
         ] {
             let handle = worlds
                 .current
@@ -467,76 +427,11 @@ mod tests {
             let (_, app) = worlds.current.resolve(&handle).unwrap();
             app.epoch = 3;
             app.frame = Some("frame".into());
-            let mut switch = |to: Interaction| {
-                crate::apps::set_interaction(
-                    &mut worlds,
-                    None,
-                    &serde_json::json!({"appHandle":handle,"interaction":to.key()}),
-                    &|| Ok(()),
-                )
-            };
-            assert_eq!(switch(other).unwrap_err().0, "INTERACTION_UNAVAILABLE");
-            assert_eq!(switch(current).unwrap()["changed"], false);
             let (_, app) = worlds.current.resolve(&handle).unwrap();
             assert_eq!(app.target, target);
             assert_eq!(app.interaction, current);
             assert_eq!(app.epoch, 3);
             assert_eq!(app.frame.as_deref(), Some("frame"));
         }
-    }
-
-    #[test]
-    #[ignore = "requires private dbus-daemon"]
-    fn interaction_switch_rebinds_the_same_process_to_its_atspi_object() {
-        use crate::world::{Interaction, Target};
-        let (_daemon, _service, bus) = fixture("Switch", false);
-        let mut worlds = crate::world::Worlds::<Bus, String, String>::default();
-        worlds.virtual_screen.connect(bus);
-        let row = running(&mut worlds.virtual_screen, &|| Ok(()))
-            .unwrap()
-            .pop()
-            .unwrap();
-        let (start, exe) = crate::visual::process(row.pid).unwrap();
-        let handle = worlds
-            .virtual_screen
-            .select_as(
-                Target::Visual {
-                    pid: row.pid,
-                    start_ticks: start,
-                    executable: exe,
-                    app: "fixture".into(),
-                },
-                row.name.clone(),
-                "grant",
-                Interaction::Visual,
-            )
-            .unwrap();
-        worlds.virtual_screen.resolve(&handle).unwrap().1.epoch = 4;
-        let (_, observed) = worlds.virtual_screen.resolve(&handle).unwrap();
-        observed.snapshot = Some("old-snapshot".into());
-        observed.frame = Some("old-frame".into());
-        let params = serde_json::json!({"appHandle":handle,"interaction":"at-spi"});
-        let result = crate::apps::set_interaction(&mut worlds, None, &params, &|| Ok(()));
-        assert_eq!(result.unwrap()["changed"], true);
-        {
-            let (_, app) = worlds.virtual_screen.resolve(&handle).unwrap();
-            assert_eq!(app.interaction, Interaction::Atspi);
-            assert!(matches!(app.target, Target::Atspi { .. }));
-            assert_eq!(app.epoch, 5);
-            assert!(app.snapshot.is_none() && app.frame.is_none());
-        }
-        let repeated = crate::apps::set_interaction(&mut worlds, None, &params, &|| Ok(()));
-        assert_eq!(repeated.unwrap()["changed"], false);
-        assert_eq!(worlds.virtual_screen.resolve(&handle).unwrap().1.epoch, 5);
-        let failed = crate::apps::set_interaction(
-            &mut worlds,
-            None,
-            &serde_json::json!({"appHandle":handle,"interaction":"visual"}),
-            &|| Ok(()),
-        );
-        assert_eq!(failed.unwrap_err().0, "INTERACTION_UNAVAILABLE");
-        let (_, app) = worlds.virtual_screen.resolve(&handle).unwrap();
-        assert!(matches!(app.target, Target::Atspi { .. }));
-        assert_eq!(app.interaction, Interaction::Atspi);
     }
 }

@@ -5,16 +5,20 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": [],
-    "rootDir": ".",
-    "outDir": "dist",
+    "rootDir": "src",
+    "outDir": "lib",
+    "declarationDir": "lib/types",
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": true,
     "forceConsistentCasingInFileNames": true,
     "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
     "skipLibCheck": true,
-    "noEmitOnError": true,
-    "sourceMap": false
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "noEmitOnError": true
   },
-  "include": ["index.ts", "guidance.ts", "linux-bridge.ts", "linux-interface.ts", "native-runtime.ts", "skill.ts", "node-shims.d.ts"]
+  "include": ["src"]
 }

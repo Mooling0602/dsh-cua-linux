@@ -1,50 +1,35 @@
-# 打包与桌面版兼容性
+# 打包与 Desktop 兼容性
 
 [English](compatibility.md) · 简体中文
 
-**目标：`x86_64-linux` 和 `aarch64-linux` 上的 DSH `0.3.0-rc.4`。** 提供方源码位于 [src/cua-linux](../src/cua-linux/)。Nix 的[驱动](../nix/cua-driver.nix)和[提供方](../nix/default.nix)构建定义仍引用旧源码布局，无法组装当前包；独立的 [TypeScript 编译器定义](../nix/typescript.nix)仍可用于开发。[兼容补丁](../compat/)针对 rc.2，不能证明当前目标版本的兼容性。本文列出[从源码构建](../DEVELOP.zh.md)后，发行版还须提供的内容。
+**目标：x86_64 与 aarch64 Linux 上的 DSH `0.4.0-alpha.1`。** 提供方源码位于 [src/cua-linux](../src/cua-linux/)，并声明 `engines.dsh: ^0.4.0-alpha.1`。它只支持 0.4 契约，不保留面向更早 DSH 版本的兼容层。[driver](../nix/cua-driver.nix) 与 [provider](../nix/default.nix) Nix 定义仍引用旧的源码布局，无法装配当前包。独立的 [TypeScript 编译器定义](../nix/typescript.nix) 仍可用于开发。
 
-## 包内文件
+## 包内容
 
-按桌面版的目标系统构建。JavaScript 可以跨架构使用，原生二进制及其运行依赖则与目标平台有关。包内应包含：
+为目标 Linux 系统构建。包含：
 
-- [package.json](../src/cua-linux/package.json) 和完整的 `dist/` 输出：`index.js`、`guidance.js`、`skill.js`、`linux-interface.js`、`linux-bridge.js` 和 `native-runtime.js`。只复制入口会导致 ESM 导入失败。此包为私有包，用 npm 安装源码不会生成原生驱动。
-- 导出的[英文](../src/cua-linux/locale/en.json)与[中文](../src/cua-linux/locale/zh.json)资源。不要另装 `skills/` 目录，也不要依赖旧的 `dshLinux.windowCapture` 提示。
-- 可执行入口 `bin/dsh-cua-atspi` 和 `bin/dsh-cua-ui`。即使公共入口是包装脚本，实际二进制也要放在一起：驱动通过自身可执行文件所在目录寻找界面程序。两者应使用相同的运行环境。
-- 提供方与界面共用的唯一 `@deepseek-ai/dsh-cua` 模块实例，以及声明的依赖和 Host 对等依赖。即使版本完全相同，重复安装也可能分裂 `CuaAccess` 状态。不要把仅构建时使用的依赖打进提供方包。
+- [package.json](../src/cua-linux/package.json) 与完整的 `lib/` 输出：`index.js`、`guidance.js`、`native-runtime.js`、它们的源码映射以及 `lib/types/` 下的声明文件。包入口为 `lib/index.js`，声明入口为 `lib/types/index.d.ts`。包是私有的；仅发布源码并不是安装包。
+- 导出的[英文](../src/cua-linux/locale/en.json)与[中文](../src/cua-linux/locale/zh.json)资源，包含插件元数据以及 `saveScreenCaptureAuthorization` 的标题与描述。它们供渲染配置的提供方使用；插件不安装独立技能目录，也不读取 `dshLinux` 捕获设置。
+- 可执行的 `bin/dsh-cua-atspi` 与 `bin/dsh-cua-ui` 条目。UI helper 只运行可选的指示器。将两个可执行文件放在一起，或在 driver 旁安排同级 `dsh-cua-ui`。为二者提供相同的运行环境。
+- 一份共享的 `@deepseek-ai/dsh-cua` 模块实例，以及声明的 Host peer/包依赖。重复安装共享包会分裂 CuaAccess 状态。不要仅为运行提供方而附带 npm 开发工具。
+- 包清单包含 `src/` 下的源码，供检查与 `./src/*` 导入；运行时入口仍是 `lib/index.js`。
 
-### 原生运行环境
+## 原生运行时
 
-[旧包装脚本](../nix/cua-driver.nix)可作为依赖清单，不能直接作为当前构建方案。非 Nix 发行版也要提供对应依赖。保留登录会话的显示和总线环境；不要用特权服务替代用户缺少的访问权限。
+[历史包装定义](../nix/cua-driver.nix)是依赖清单，不是当前可工作的构建配方。非 Nix 打包必须提供等价项。保留用户的图形会话环境；绝不要替换为 root 服务或另一个桌面。
 
-| 功能 | 发行版职责 |
+| 设施 | 分发方责任 |
 | --- | --- |
-| 无障碍 | 提供 `at-spi2-core`，让 `PATH` 能找到 `dbus-daemon`，将 `DSH_CUA_ATSPI_DATA` 指向数据根目录、`DSH_CUA_ATSPI_SERVICES` 指向无障碍服务目录。安装文件不会启用桌面无障碍总线。 |
-| 屏幕捕获 | 提供合适的桌面 Portal 后端、PipeWire、GStreamer 及其 base、good 和 PipeWire 插件。通过 `PATH` 提供工具，必要时设置 `GST_PLUGIN_SYSTEM_PATH_1_0`。避免经 `GST_PLUGIN_PATH` 或 `GST_PLUGIN_PATH_1_0` 混入不兼容的插件目录。 |
-| 虚拟屏 | 提供无头 `sway`、`grim`、`libxkbcommon` 和 `xkeyboard-config`；通过 `DSH_CUA_XKBCLI` 指定 `xkbcli`，将 `XKB_CONFIG_ROOT` 指向 XKB 数据。运行时不依赖 Umbriel。 |
-| 图标与预览 | 通过 `DSH_CUA_RSVG_CONVERT` 提供 `rsvg-convert`，并提供 fontconfig 和覆盖中日韩字符的字体。旧包装脚本将 `DSH_CUA_PREVIEW_FONT` 默认设为更纱黑体；新包应选择可用字体。 |
+| 可访问性与应用发现 | 提供 AT-SPI（`at-spi2-core`）、DBus 以及标准 XDG 桌面条目/图标。Driver 使用已登录会话的 AT-SPI 注册表，本身不启用可访问性。内联提供方指导协助用户授权后的诊断。 |
+| 当前桌面截图 | 提供可给出 ScreenCast 窗口/显示器源的 Portal 后端、PipeWire、GStreamer 以及所需插件。保留会话总线、`XDG_RUNTIME_DIR`、显示与 Portal 环境。 |
+| 焦点与视觉发现 | 提供完整 EWMH X11 会话，或公开所需 wlroots foreign-toplevel 与 output-management 协议的 Wayland 合成器。不支持的会话失败关闭；不捆绑 GNOME Shell/KWin 适配器。 |
+| 指示器 | 可选的 Wayland layer-shell 宿主。绘制文字时提供 fontconfig 与支持 CJK 的字体；旧包装引用 Sarasa Gothic。指示器显示失败绝不会导致输入失败。 |
+| 窗口动作与输入 | 通过编译后的 driver 链接 X11RB/evdev/zbus 与 Wayland 客户端库。输入要求操作用户对 `/dev/uinput` 的访问权限、显式逐调用 `useSystemInput: true` 以及 Host 的系统输入批准策略。共享 0.4 默认允许请求，除非另有配置，首次显式请求会询问许可。 |
 
-## 集成检查表
+## 集成检查清单
 
-原生通道可用不代表桌面版界面可用。请在目标发行版中重新验证以下边界，不要给新版共享包套用旧补丁。
-
-1. **组合。** 启用 Linux 自动电脑操作路径，将 `cua-linux` 放入受开关控制的运行组，提供[插件注入列表](../src/cua-linux/index.ts)所需的服务。确认禁用自动电脑操作会撤回提供方、工具和技能。接入界面的 `cuaInputPreference`，偏好缺失时不得默许系统输入。
-2. **权限。** 原版共享 `systemPermissions` 联合类型只接受 `darwin` 和 `windows`。原生 `permissionStatus` 返回的 `platform: "linux"` 即使合法，也无法通过 `CuaAccess.systemStatus()` 校验。须一并处理 Host 和 Remote 的参数结构及客户端的状态展示、重试和翻译。应用授权决定本身不能验证这些路径。
-3. **偏好设置。** 共享界面没有提供方偏好项插槽。需要暴露此设置的发行版须在权限页增加**偏好设置**开关，并在打包应用中验证。将它绑定到 `cua-linux.config.saveScreenCaptureAuthorization`，从插件语言资源读取 `settings.saveScreenCaptureAuthorization.title` 和 `settings.saveScreenCaptureAuthorization.description`，缺少相应语言时回退到英文，并显示写入错误。不要在补丁中重复维护这些翻译。
-4. **工具契约。** 对照真实的共享注册对象复查 [Linux 选项与共享契约](../DEVELOP.zh.md#linux-选项与共享契约)。这些选项不需要修改磁盘上的共享包。相比之下，原版 `typeText` 不接受逐调用系统输入标志。未来若扩展，必须同时覆盖对象接口、原始与系统输入参数结构、批准和派发，不能仅因驱动可接收就宣告支持。
-5. **验收。** 对每个目标运行[组装包检查](../DEVELOP.zh.md#离线检查)，再进行[隔离集成与图形检查](../tests/fixtures/README.zh.md)。在打包应用中核验设置界面、拒绝、撤销和卸载。受控 Host 对端不等于打包桌面版实测。
-
-在上游考虑平台发现、可扩展权限报告、提供方偏好项和正式原生分发契约期间，发行版可以维护下游组合。仅发布提供方包并不能解决这些集成问题。
-
-## 仅供追溯的 rc.2 发行版
-
-DSH `0.3.0-rc.2` 将相关包迁至 `packages/computer-use/`，用内置 `ui-cua` 和 `@deepseek-ai/dsh-cua/runtime-group` 替代 `@deepseek-ai/dsh-cua-bundle`。在 `@deepseek-ai/dsh-web-app/cua.patch.yml` 中，原版界面条目排除了 Linux，运行组也没有 Linux 提供方。发行版为 Linux 启用该界面条目，在 `cua-runtime` 下增加带 `inject: [cuaEnabled]` 的 `cua-linux`，并通过 `dshLinux.windowCapture` 延长截图期限。
-
-旧 flake 默认构建驱动而非桌面版。`lib.mkBackend` 和 [nix/default.nix](../nix/default.nix) 使用仅供桌面版使用的可写 rc.2 共享包副本组装提供方。旧根目录清单和 `src/cua-driver/` 路径在当前源码树中已不存在；复现该构建需要匹配的历史检出。以下补丁和模拟测试可用 Node 24 在保留原 `node_modules` 链接的全新可写 rc.2 共享包副本上运行。完整保留 `compat/` 目录，不要同时应用此补丁和它在打包端的旧版本。
-
-```sh
-node compat/apply.mjs /absolute/path/to/writable/rc2/dsh-cua
-node --expose-internals tests/compat.mjs /absolute/path/to/writable/rc2/dsh-cua
-```
-
-[apply.mjs](../compat/apply.mjs) 写入前检查版本、补丁位置和语法。[permissions.mjs](../compat/permissions.mjs) 扩展 Host 和 Remote 的权限联合类型并修补生成的 rc.2 客户端面板。[type-text.mjs](../compat/type-text.mjs) 将显式打字请求加入系统输入路径而非默认参数结构，不授予权限。[compat.mjs](../tests/compat.mjs) 用模拟通道检查补丁后的状态、批准流程和界面。这些结果均不能证明当前目标版本的兼容性。
+1. **组合。** 通过 Host 支持的运行时组启用 Computer Use，并包含声明了注入依赖的 Linux 提供方。验证禁用 Computer Use 会撤回提供方与工具。启用 `offerSkill` 时只注册共享 `computer-use` 技能；禁用时移除该技能。保持 UI 偏好源连接，避免把缺失权限当作允许系统输入。
+2. **Host 兼容性。** Linux 直接使用官方共享 0.4 工具 schema、原始 `cua` 操作与程序 `cua` 对象，遵循 Windows 和 macOS 提供方形状。提供方不包装工具定义、替换程序注册表，也不注册自定义方法或技能。共享 Host 代码将截图像素与 `normalized: true` 比例解析为窗口坐标点，将 `moveBy` 作为有符号 32 位相对移动直接转发且不要求帧，并可在已批准的 `moveBy` 派发前发送可选的 `activate.windowId`。Linux 原生代码校验所选行或当前 grant/epoch 的显示窗口 id。Linux 路由编码在 `listApps`/`findApps` 返回的带路由前缀 id 中；`getApp` 只接受这些 `at-spi:` 或 `visual:` id，`launchApp` 只接受 `appHandle`。纯名称、无限定 id 与额外选项全部失败关闭。不存在 `setInteraction`、`show` 或 Linux 专属兼容层。每次升级时重新检查提供方能力与共享 API 兼容性；不修改任何共享包文件。
+3. **权限报告。** `getCapabilities` 只返回共享字段；`permissionStatus` 保留 Linux helper 状态字段。应用访问与系统输入批准仍由共享 CUA 拥有。提供方宣告 `systemInput: true`、`appLevelAccessibility: true`、`keyboard: ['app', 'window']`、`coordinateSpace: 'screenshot-pixels'` 与 `browser: false`。每个受支持的显式原始/对象系统输入调用都要求 `useSystemInput: true`；`typeText` 不被宣告，因为共享操作缺少该标志。共享 0.4 默认 `blockSystemInput` 未设置（允许请求）、`requireSystemInputApproval: true` 且 `approvalTimeoutMs: 30000`。`simulateUserInput: true` 会被拒绝，因为 Linux 不提供模拟输入活动追踪；它绝不会发送给原生 helper。
+4. **偏好设置。** 共享 UI 不会自动渲染此提供方的持久化开关。提供 `saveScreenCaptureAuthorization` 的分发方必须将其绑定到 `cua-linux` 配置，并渲染插件本地化标题/描述。不要在补丁中重复文案。该设置只允许私有 Portal 恢复令牌保存，不绕过选择器。不读取 `mode`、`virtualScreen` 与 `preview` 设置。
+5. **打包验收。** 对实际装配并具有 `0.4.0-alpha.1` 依赖的包运行[离线检查](../DEVELOP.zh.md#离线检查)。然后在打包后的 Desktop 中验证：同意允许/拒绝、共享 `computer-use` 技能存在/移除、`listApps`/`findApps` 带路由前缀 id、无限定选择器拒绝、AT-SPI 发现/动作与截图、视觉定位器选择/捕获/全局输入、归一化坐标、相对 `moveBy`、批准触发的窗口激活、设置写入/UI 显示、撤销与卸载。受控 Node peer 与上游单元测试不能证明打包后的 Desktop 验收。

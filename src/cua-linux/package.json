@@ -1,31 +1,54 @@
 {
   "name": "@mooling0602/dsh-cua-linux",
-  "version": "0.3.0-rc.4",
+  "version": "0.4.0-alpha.1",
   "private": true,
-  "description": "Linux Computer Use backend with AT-SPI, a private Virtual Screen and best-effort Current Desktop visual access",
-  "repository": "github:Mooling0602/dsh-cua-linux",
+  "description": "Linux native provider for shared Computer Use application and window objects",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mooling0602/dsh-cua-linux.git"
+  },
   "type": "module",
-  "os": ["linux"],
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "os": [
+    "linux"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-alpha.1"
+  },
   "exports": {
-    ".": "./dist/index.js",
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
+  "files": [
+    "locale/*.json",
+    "lib/**/*.js",
+    "lib/**/*.js.map",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "bin",
+    "src"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-cua": "0.3.0-rc.4",
-    "@deepseek-ai/schemastery": "~3.20.1"
+    "@deepseek-ai/dsh-cua": "0.4.0-alpha.1",
+    "@deepseek-ai/schemastery": "~3.20.2-alpha.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-computer-use": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-user-questions": "0.3.0-rc.4"
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-agent": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-subprocess": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-computer-use": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-user-questions": "0.4.0-alpha.1"
   }
 }

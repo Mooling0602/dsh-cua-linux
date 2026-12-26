@@ -206,7 +206,7 @@ pub struct Frame {
 }
 impl Frame {
     /// Validate native window-point coordinates after the DSH Host has mapped
-    /// screenshot pixels or relative ratios into the window's native size.
+    /// screenshot pixels or normalized ratios into the window's native size.
     pub fn point(
         &self,
         params: &Value,
@@ -223,10 +223,7 @@ impl Frame {
         }
         let axis = |key: &str, max: u32, origin: i32| {
             let invalid = ("INVALID_ARGUMENT", "Point outside the window");
-            let mut value = params[key].as_f64().ok_or(invalid)?;
-            if params["relative"] == true {
-                value *= f64::from(max);
-            }
+            let value = params[key].as_f64().ok_or(invalid)?;
             if !(0.0..f64::from(max)).contains(&value) {
                 return Err(invalid);
             }
@@ -267,7 +264,7 @@ mod tests {
             placement: r.clone(),
             bounds: r.bounds(),
         };
-        let point = json!({"x":0.5,"y":0.5,"relative":true});
+        let point = json!({"x":50.0,"y":40.0});
         assert_eq!(
             frame().point(&point, WorldId::CurrentDesktop, &r, &r.bounds()),
             Ok((0., 50.))
@@ -276,10 +273,6 @@ mod tests {
         moved.x += 1;
         assert_eq!(
             frame().point(&point, WorldId::CurrentDesktop, &moved, &r.bounds()),
-            Err(REQUIRED)
-        );
-        assert_eq!(
-            frame().point(&point, WorldId::VirtualScreen, &r, &r.bounds()),
             Err(REQUIRED)
         );
     }

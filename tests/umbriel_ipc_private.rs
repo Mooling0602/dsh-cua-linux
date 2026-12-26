@@ -1,6 +1,8 @@
 //! Isolated prototype for an Umbriel-specific adapter. The default test is
 //! ignored because it starts a private headless compositor. It never connects
 //! to the user's display server, IPC socket, D-Bus, or input devices.
+#[path = "fixtures/private_seat.rs"]
+mod private_seat;
 #[path = "fixtures/umbriel_adapter.rs"]
 mod umbriel_adapter;
 #[path = "fixtures/umbriel_ipc.rs"]

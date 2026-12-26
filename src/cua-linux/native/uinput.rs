@@ -1,8 +1,12 @@
-//! Current Desktop only. Virtual Screen never constructs these kernel devices.
-use crate::{apps::Failure, capture::Check, input::us_key, seat::INVALID};
+//! Current Desktop synthetic keyboard and pointer devices.
+use crate::{
+    apps::Failure,
+    capture::Check,
+    input::{us_key, INVALID},
+};
 use evdev::{
     uinput::VirtualDevice, AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, InputEvent, InputId,
-    KeyCode, UinputAbsSetup,
+    KeyCode, RelativeAxisCode, UinputAbsSetup,
 };
 use std::{collections::BTreeMap, io, os::unix::fs::OpenOptionsExt, path::Path};
 
@@ -46,6 +50,7 @@ impl Sink for VirtualDevice {
 pub struct Device<D: Sink = VirtualDevice> {
     keyboard: D,
     pointer: D,
+    relative: D,
     // Store modifiers by physical key: releasing one chord must not release another's Ctrl.
     keys: BTreeMap<u16, u32>,
     buttons: std::collections::BTreeSet<u16>,
@@ -79,6 +84,12 @@ impl Device {
                 .with_absolute_axis(&UinputAbsSetup::new(axis, AbsInfo::new(0, 0, MAX, 0, 0, 0)))?;
         }
         let pointer = ptr.build()?;
+        let relative = builder("dsh-cua-relative-pointer")?
+            .with_relative_axes(&AttributeSet::from_iter([
+                RelativeAxisCode::REL_X,
+                RelativeAxisCode::REL_Y,
+            ]))?
+            .build()?;
         let mut keys = AttributeSet::new();
         for code in (1..=68).chain([
             87, 88, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 125,
@@ -86,7 +97,7 @@ impl Device {
             keys.insert(KeyCode(code));
         }
         let keyboard = builder("dsh-cua-keyboard")?.with_keys(&keys)?.build()?;
-        Ok(Self::new(keyboard, pointer))
+        Ok(Self::new(keyboard, pointer, relative))
     }
 }
 
@@ -95,10 +106,11 @@ fn event(code: u16, down: bool) -> InputEvent {
 }
 
 impl<D: Sink> Device<D> {
-    fn new(keyboard: D, pointer: D) -> Self {
+    fn new(keyboard: D, pointer: D, relative: D) -> Self {
         Self {
             keyboard,
             pointer,
+            relative,
             keys: Default::default(),
             buttons: Default::default(),
         }
@@ -186,6 +198,21 @@ impl<D: Sink> Device<D> {
             .emit(&[axis(0, x), axis(1, y)])
             .map_err(|_| DEVICE)
     }
+    /// Send signed pointer displacement without requiring a prior pointer
+    /// position. Zero axes are omitted; both zero is a successful no-op.
+    pub fn motion_by(&mut self, dx: i32, dy: i32) -> Result<(), Failure> {
+        let mut events = Vec::new();
+        if dx != 0 {
+            events.push(InputEvent::new(2, RelativeAxisCode::REL_X.0, dx));
+        }
+        if dy != 0 {
+            events.push(InputEvent::new(2, RelativeAxisCode::REL_Y.0, dy));
+        }
+        if !events.is_empty() {
+            self.relative.emit(&events).map_err(|_| DEVICE)?;
+        }
+        Ok(())
+    }
 }
 impl<D: Sink> Drop for Device<D> {
     fn drop(&mut self) {
@@ -214,7 +241,7 @@ mod tests {
     #[test]
     fn held_chords_and_drop() {
         let f = Fake::default();
-        let mut d = Device::new(f.clone(), f.clone());
+        let mut d = Device::new(f.clone(), f.clone(), Fake::default());
         d.key(30, true, 4).unwrap();
         d.key(31, true, 4).unwrap();
         d.key(30, false, 0).unwrap();
@@ -237,7 +264,7 @@ mod tests {
     #[test]
     fn validation_and_cancel() {
         let f = Fake::default();
-        let mut d = Device::new(f.clone(), f.clone());
+        let mut d = Device::new(f.clone(), f.clone(), Fake::default());
         assert_eq!(d.type_text("ok你", &|| Ok(())), Err(INVALID));
         assert_eq!(d.motion(0., f64::NAN), Err(INVALID));
         assert!(f.0.borrow().is_empty());
@@ -257,9 +284,25 @@ mod tests {
         assert!(!printable_ascii("ok你"));
         assert!(printable_ascii("ok !\n"));
         let f = Fake::default();
-        let mut d = Device::new(f.clone(), f.clone());
+        let mut d = Device::new(f.clone(), f.clone(), Fake::default());
         d.key(30, true, 0).unwrap();
         assert_eq!(d.ensure_free(30), Err(INVALID));
         assert_eq!(d.ensure_free(31), Ok(()));
+    }
+    #[test]
+    fn relative_motion_uses_only_signed_axes_and_skips_zero() {
+        let relative = Fake::default();
+        let mut d = Device::new(Fake::default(), Fake::default(), relative.clone());
+        d.motion_by(-40, 7).unwrap();
+        assert_eq!(*relative.0.borrow(), [(0, -40), (1, 7)]);
+        relative.0.borrow_mut().clear();
+        d.motion_by(0, i32::MIN).unwrap();
+        assert_eq!(*relative.0.borrow(), [(1, i32::MIN)]);
+        relative.0.borrow_mut().clear();
+        d.motion_by(i32::MAX, 0).unwrap();
+        assert_eq!(*relative.0.borrow(), [(0, i32::MAX)]);
+        relative.0.borrow_mut().clear();
+        d.motion_by(0, 0).unwrap();
+        assert!(relative.0.borrow().is_empty());
     }
 }

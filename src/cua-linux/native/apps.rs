@@ -1,4 +1,4 @@
-use crate::world::{digest, Target, WorldId, Worlds};
+use crate::world::{digest, Interaction, Target, Worlds};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -303,12 +303,6 @@ fn nearby_entries(executable: &str) -> Vec<Entry> {
 }
 
 pub type Failure = (&'static str, &'static str);
-fn world_key(world: WorldId) -> u8 {
-    match world {
-        WorldId::CurrentDesktop => 0,
-        WorldId::VirtualScreen => 1,
-    }
-}
 fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -325,11 +319,31 @@ fn entry_matches<'a>(entries: &'a [Entry], selector: &str) -> Vec<&'a Entry> {
         .collect()
 }
 
-/// Select one installed or running application in the explicitly requested
-/// environment and with the explicitly requested interaction preference.
+fn route_id(interaction: Interaction, raw: &str) -> String {
+    format!("{}:{raw}", interaction.key())
+}
+
+fn route_selector(selector: &str) -> Result<(Interaction, &str), Failure> {
+    for (interaction, prefix) in [
+        (Interaction::Atspi, "at-spi:"),
+        (Interaction::Visual, "visual:"),
+    ] {
+        if let Some(raw) = selector.strip_prefix(prefix) {
+            if !raw.is_empty() {
+                return Ok((interaction, raw));
+            }
+        }
+    }
+    Err((
+        "INVALID_ARGUMENT",
+        "getApp requires a route-qualified id from listApps or findApps (at-spi: or visual:)",
+    ))
+}
+
+/// Select one installed or running Current Desktop application by a
+/// route-qualified id returned from discovery.
 pub fn discover<S, F>(
     worlds: &mut Worlds<crate::atspi::Bus, S, F>,
-    session: Option<&crate::session::Session>,
     method: &str,
     params: &Value,
     check: &dyn Fn() -> Result<(), Failure>,
@@ -339,14 +353,8 @@ pub fn discover<S, F>(
         return Err(("INVALID_QUERY", "Enter a non-blank application query"));
     }
     use crate::{atspi, world::WorldId};
-    let mut atspi_running = atspi::running(&mut worlds.current, check)?;
-    atspi_running.extend(atspi::running(&mut worlds.virtual_screen, check)?);
-    let mut running = atspi_running.clone();
-    if let Some(session) = session {
-        use crate::visual::Source;
-        let rows = session.windows(check)?;
-        crate::visual::merge(&mut running, WorldId::VirtualScreen, &rows, check)?;
-    }
+    let atspi_running = atspi::running(&mut worlds.current, check)?;
+    let running = atspi_running.clone();
     let desktop_candidates = match crate::current_visual::candidates(check) {
         Ok(rows) => rows,
         Err(_) => {
@@ -371,7 +379,8 @@ pub fn discover<S, F>(
             .iter()
             .filter(|r| r.name.to_lowercase().contains(&query))
             .map(|r| {
-                json!({"id":r.id,"identity":r.id,"name":r.name,"displayName":r.name,"pid":r.pid,"isRunning":true})
+                let id = route_id(Interaction::Atspi, &r.id);
+                json!({"id":id,"identity":id,"name":r.name,"displayName":r.name,"pid":r.pid,"isRunning":true})
             })
             .collect();
         rows.extend(
@@ -379,25 +388,27 @@ pub fn discover<S, F>(
                 .iter()
                 .filter(|candidate| candidate.name.to_lowercase().contains(&query))
                 .map(|candidate| {
-                    json!({"id":candidate.id,"identity":candidate.id,"name":candidate.name,"displayName":candidate.name,"isRunning":true})
+                    let id = route_id(Interaction::Visual, &candidate.id);
+                    json!({"id":id,"identity":id,"name":candidate.name,"displayName":candidate.name,"isRunning":true})
                 }),
         );
         if method == "listApps" {
             return Ok(Value::Array(rows));
         }
-        rows.extend(
-            entries
-                .iter()
-                .filter(|e| {
-                    !running
-                        .iter()
-                        .any(|r| r.name.to_lowercase() == e.name.to_lowercase() || same_installed(r, e))
-                })
-                .filter(|e| e.name.to_lowercase().contains(&query))
-                .map(|e| {
-                    json!({"id":e.id,"identity":null,"name":e.name,"displayName":e.name,"isRunning":false})
-                }),
-        );
+        for entry in entries
+            .iter()
+            .filter(|e| {
+                !running
+                    .iter()
+                    .any(|r| r.name.to_lowercase() == e.name.to_lowercase() || same_installed(r, e))
+            })
+            .filter(|e| e.name.to_lowercase().contains(&query))
+        {
+            for interaction in [Interaction::Atspi, Interaction::Visual] {
+                let id = route_id(interaction, &entry.id);
+                rows.push(json!({"id":id,"identity":null,"name":entry.name,"displayName":entry.name,"isRunning":false}));
+            }
+        }
         if !query.is_empty()
             && params["maxAppMatches"]
                 .as_u64()
@@ -407,36 +418,17 @@ pub fn discover<S, F>(
         }
         return Ok(Value::Array(rows));
     }
-    // The Linux plugin layer carries the explicit options through the shared
-    // selector slot. Direct native clients use the same versioned envelope.
-    let payload = params["selector"]
+    let selector = params["selector"]
         .as_str()
-        .and_then(crate::contract::get_app)
-        .ok_or((
-            "INVALID_ARGUMENT",
-            "getApp requires the Linux mode/interaction envelope; use the cua-linux tools",
-        ))?;
-    let selector = payload["selector"].as_str().unwrap_or_default();
-    let (mode, interaction) = match (payload["mode"].as_str(), payload["interaction"].as_str()) {
-        (Some("current"), Some(value)) => (
-            WorldId::CurrentDesktop,
-            crate::world::Interaction::parse(value)
-                .ok_or(("INVALID_ARGUMENT", "interaction must be at-spi or visual"))?,
-        ),
-        (Some("virtual"), Some(value)) => (
-            WorldId::VirtualScreen,
-            crate::world::Interaction::parse(value)
-                .ok_or(("INVALID_ARGUMENT", "interaction must be at-spi or visual"))?,
-        ),
-        (Some(_), _) => return Err(("INVALID_ARGUMENT", "mode must be current or virtual")),
-        _ => return Err(("INVALID_ARGUMENT", "getApp requires mode and interaction")),
-    };
+        .filter(|value| !value.is_empty())
+        .ok_or(("INVALID_ARGUMENT", "getApp requires a non-empty selector"))?;
+    let (interaction, selector) = route_selector(selector)?;
     let installed = entry_matches(&entries, selector);
     if installed.len() > 1 {
         return Err(("AMBIGUOUS_APP", "Select one application by id"));
     }
     let installed = installed.first().copied();
-    if mode == WorldId::CurrentDesktop && interaction == crate::world::Interaction::Visual {
+    if interaction == Interaction::Visual {
         let mut matches: Vec<_> = desktop_candidates
             .iter()
             .filter(|candidate| candidate.selected(selector))
@@ -456,7 +448,7 @@ pub fn discover<S, F>(
                     candidate.target(),
                     name.clone(),
                     &candidate.id,
-                    crate::world::Interaction::Visual,
+                    Interaction::Visual,
                 )
                 .map_err(|_| ("APP_ACCESS_REQUIRED", "Cannot allocate handle"))?;
             let (_, app) = world
@@ -475,70 +467,42 @@ pub fn discover<S, F>(
             .iter()
             .chain(running.iter())
             .any(|row| row.world == WorldId::CurrentDesktop && row.selected(selector));
-        let other_match = running
-            .iter()
-            .any(|row| row.world == WorldId::VirtualScreen && row.selected(selector));
         if current_match {
             return Err((
                 "INTERACTION_UNAVAILABLE",
                 "No matching Current Desktop window is available through visual interaction",
             ));
         }
-        if other_match {
-            return Err((
-                "APP_MODE_MISMATCH",
-                "No matching instance runs in the requested mode; select a target in the other mode explicitly",
-            ));
-        }
         if installed.is_none() {
             return Err(("APP_NOT_FOUND", "Select an application by id"));
         }
     }
-    let mut groups: BTreeMap<(u8, String), Vec<&atspi::Running>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<&atspi::Running>> = BTreeMap::new();
     for row in atspi_running.iter().chain(running.iter()) {
         if row.selected(selector) || installed.is_some_and(|entry| same_installed(row, entry)) {
-            groups
-                .entry((world_key(row.world), row.id.clone()))
-                .or_default()
-                .push(row);
+            groups.entry(row.id.clone()).or_default().push(row);
         }
     }
     if !groups.is_empty() {
-        let mut in_mode: Vec<_> = groups
-            .iter()
-            .filter(|((key, _), _)| *key == world_key(mode))
-            .collect();
-        if in_mode.is_empty() {
-            return Err((
-                "APP_MODE_MISMATCH",
-                "No matching instance runs in the requested mode; select a target in the other mode explicitly",
-            ));
-        }
-        if in_mode.len() > 1 {
+        if groups.len() > 1 {
             return Err((
                 "AMBIGUOUS_APP",
                 "Multiple running instances match; use an id from this discovery",
             ));
         }
-        let rows = in_mode.remove(0).1;
+        let rows = groups.into_values().next().unwrap();
         let wanted = match interaction {
-            crate::world::Interaction::Atspi => rows
+            Interaction::Atspi => rows
                 .iter()
                 .copied()
                 .find(|r| matches!(r.target, Target::Atspi { .. })),
-            crate::world::Interaction::Visual => rows
-                .iter()
-                .copied()
-                .find(|r| matches!(r.target, Target::Visual { .. })),
+            Interaction::Visual => None,
         }
         .ok_or((
             "INTERACTION_UNAVAILABLE",
             "The requested interaction is not available for this application; choose one reported as usable or change it explicitly",
         ))?;
-        let world = match mode {
-            WorldId::CurrentDesktop => &mut worlds.current,
-            WorldId::VirtualScreen => &mut worlds.virtual_screen,
-        };
+        let world = &mut worlds.current;
         let name = wanted.name.clone();
         check()?;
         let handle = world
@@ -560,10 +524,7 @@ pub fn discover<S, F>(
     };
     let path = executable(&e.argv[0]).unwrap_or_else(|| PathBuf::from(&e.argv[0]));
     let id = digest(&["pending", &e.id, &e.argv.join("\0")]);
-    let world = match mode {
-        WorldId::CurrentDesktop => &mut worlds.current,
-        WorldId::VirtualScreen => &mut worlds.virtual_screen,
-    };
+    let world = &mut worlds.current;
     let handle = world
         .select_as(
             Target::Pending {
@@ -585,174 +546,6 @@ pub fn discover<S, F>(
         &app.authorization,
         &path,
     ))
-}
-
-/// Change only the interaction preference of a live, identity-verified application.
-pub fn set_interaction<S, F>(
-    worlds: &mut Worlds<crate::atspi::Bus, S, F>,
-    session: Option<&crate::session::Session>,
-    params: &Value,
-    check: &dyn Fn() -> Result<(), Failure>,
-) -> Result<Value, Failure> {
-    use crate::{
-        atspi,
-        world::{Interaction, Target, WorldId},
-    };
-    let access = ("APP_ACCESS_REQUIRED", "Select the application first");
-    let handle = params["appHandle"].as_str().ok_or(access)?;
-    let desired = params["interaction"]
-        .as_str()
-        .and_then(Interaction::parse)
-        .ok_or(("INVALID_ARGUMENT", "interaction must be at-spi or visual"))?;
-    let (world_id, target, current, pid, exe) = {
-        let owner = worlds.owner(handle).ok_or(access)?;
-        let world_id = owner.id();
-        let (_, app) = owner.resolve(handle).ok_or(access)?;
-        if matches!(app.target, Target::Pending { .. }) {
-            return Err((
-                "UNSUPPORTED_OPERATION",
-                "Interaction can be changed only for a live application; choose it when selecting or launching",
-            ));
-        }
-        let current = app.interaction;
-        if matches!(app.target, Target::DesktopVisual { .. }) {
-            if desired == current {
-                return Ok(json!({"interaction":desired.key(),"changed":false}));
-            }
-            return Err((
-                "INTERACTION_UNAVAILABLE",
-                "A Current Desktop visual locator cannot switch to AT-SPI in place; select a current AT-SPI application with getApp",
-            ));
-        }
-        let pid = match &app.target {
-            Target::Atspi { pid, .. } | Target::Visual { pid, .. } => *pid,
-            Target::Pending { .. } | Target::DesktopVisual { .. } => unreachable!(),
-        };
-        let exe = match &app.target {
-            Target::Atspi { executable, .. } | Target::Visual { executable, .. } => {
-                executable.clone()
-            }
-            Target::Pending { .. } | Target::DesktopVisual { .. } => unreachable!(),
-        };
-        (world_id, app.target.clone(), app.interaction, pid, exe)
-    };
-    // Verify the original application before even an idempotent success.
-    match &target {
-        Target::Atspi { peer, .. } => {
-            let bus = worlds.owner(handle).and_then(|w| w.bus()).ok_or((
-                "APP_ACCESS_REVOKED",
-                "Application connection is unavailable",
-            ))?;
-            if bus.identity(peer) != Some((pid, exe.clone())) {
-                return Err((
-                    "APP_ACCESS_REVOKED",
-                    "Application identity changed; select it again",
-                ));
-            }
-        }
-        Target::Visual { .. } => {
-            crate::visual::verify(&target)?;
-        }
-        Target::Pending { .. } | Target::DesktopVisual { .. } => unreachable!(),
-    }
-    if desired == current {
-        return Ok(json!({"interaction":desired.key(),"changed":false}));
-    }
-    let replacement = match desired {
-        Interaction::Visual => {
-            if world_id != WorldId::VirtualScreen {
-                return Err((
-                    "INTERACTION_UNAVAILABLE",
-                    "This Current Desktop application cannot switch to visual in place; select a current visual window with getApp",
-                ));
-            }
-            let session = session.ok_or((
-                "INTERACTION_UNAVAILABLE",
-                "No virtual visual surface is available",
-            ))?;
-            let rows = crate::visual::Source::windows(session, check)?;
-            let mut visual = vec![];
-            crate::visual::merge(&mut visual, world_id, &rows, check)?;
-            let matches: Vec<_> = visual
-                .into_iter()
-                .filter(|row| row.pid == pid && row.exe == exe)
-                .collect();
-            if matches.len() != 1 {
-                return Err((
-                    "INTERACTION_UNAVAILABLE",
-                    "This running application has no unique visual window identity",
-                ));
-            }
-            matches[0].target.clone()
-        }
-        Interaction::Atspi => {
-            let owner = worlds.owner(handle).ok_or(access)?;
-            let mut rows = atspi::running(owner, check)?
-                .into_iter()
-                .filter(|row| row.pid == pid && row.exe == exe);
-            let first = rows.next().ok_or((
-                "INTERACTION_UNAVAILABLE",
-                "This running process has no verified AT-SPI application object",
-            ))?;
-            if rows.next().is_some() {
-                return Err((
-                    "INTERACTION_UNAVAILABLE",
-                    "Multiple AT-SPI peers match this process, so the original object cannot be identified",
-                ));
-            }
-            first.target
-        }
-    };
-    // All checks succeeded; perform the in-place change and invalidate every old observation.
-    worlds
-        .owner(handle)
-        .ok_or(access)?
-        .switch_interaction(handle, replacement, desired)
-        .ok_or(access)?;
-    Ok(json!({"interaction":desired.key(),"changed":true}))
-}
-
-/// Configure a pending launch in the handle's environment with the explicitly
-/// requested interaction preference.
-pub fn configure_launch<S, F>(
-    worlds: &mut Worlds<crate::atspi::Bus, S, F>,
-    params: &Value,
-) -> Result<Value, Failure> {
-    use crate::world::{Interaction, Target, WorldId};
-    let access = ("APP_ACCESS_REQUIRED", "Select the application first");
-    let handle = params["appHandle"].as_str().ok_or(access)?;
-    let mode = params["mode"]
-        .as_str()
-        .ok_or(("INVALID_ARGUMENT", "launchApp requires mode"))?;
-    let desired = params["interaction"]
-        .as_str()
-        .and_then(Interaction::parse)
-        .ok_or(("INVALID_ARGUMENT", "interaction must be at-spi or visual"))?;
-    if mode != "current" && mode != "virtual" {
-        return Err(("INVALID_ARGUMENT", "mode must be current or virtual"));
-    }
-    let owner = worlds.owner(handle).ok_or(access)?;
-    let expected = if mode == "current" {
-        WorldId::CurrentDesktop
-    } else {
-        WorldId::VirtualScreen
-    };
-    if owner.id() != expected {
-        return Err((
-            "APP_MODE_MISMATCH",
-            "The pending launch belongs to another environment; select it again with the desired mode",
-        ));
-    }
-    let (_, app) = owner.resolve(handle).ok_or(access)?;
-    if !matches!(app.target, Target::Pending { .. }) {
-        return Err((
-            "UNSUPPORTED_OPERATION",
-            "Application already running; launching a new instance is unavailable",
-        ));
-    }
-    let changed = app.interaction != desired;
-    app.interaction = desired;
-    Ok(json!({"interaction":desired.key(),"changed":changed}))
 }
 
 pub fn selection(handle: &str, name: &str, running: bool, id: &str, path: &Path) -> Value {
@@ -791,6 +584,38 @@ pub fn selection_with_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_ids_are_route_qualified_and_required() {
+        assert_eq!(
+            route_id(Interaction::Atspi, "fixture-editor"),
+            "at-spi:fixture-editor"
+        );
+        assert_eq!(
+            route_id(Interaction::Visual, "fixture-editor"),
+            "visual:fixture-editor"
+        );
+        assert_eq!(
+            route_selector("at-spi:fixture-editor"),
+            Ok((Interaction::Atspi, "fixture-editor"))
+        );
+        assert_eq!(
+            route_selector("visual:fixture-editor"),
+            Ok((Interaction::Visual, "fixture-editor"))
+        );
+        for selector in [
+            "fixture-editor",
+            "",
+            "at-spi:",
+            "visual:",
+            "unknown:fixture-editor",
+        ] {
+            let (code, message) = route_selector(selector).unwrap_err();
+            assert_eq!(code, "INVALID_ARGUMENT");
+            assert!(message.contains("route-qualified id"));
+        }
+    }
+
     #[test]
     fn ignores_action_groups_and_handles_quoted_arguments() {
         let text="[Desktop Entry]\nType=Application\nName=Editor\nName[zh]=编辑器\nExec=editor \"two words\" %F\n[Desktop Action Other]\nExec=other";

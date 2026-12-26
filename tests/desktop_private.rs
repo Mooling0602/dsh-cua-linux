@@ -360,7 +360,7 @@ impl PrivateDesktop {
     // Run the packaged Host against the same disposable windows. Beta is
     // active; Alpha must be activated by the plugin and closed via AT-SPI.
     fn exercise_plugin(&mut self, plugin: &Path, alpha_pid: u32) {
-        assert!(plugin.is_absolute() && plugin.join("dist/index.js").is_file());
+        assert!(plugin.is_absolute() && plugin.join("lib/index.js").is_file());
         let mut command = self.base_command(&find_tool("node"));
         command
             .env("WAYLAND_DISPLAY", &self.wayland_socket)
@@ -566,8 +566,7 @@ impl Driver {
         let mut input = child.stdin.take().unwrap();
         let hello = json!({"type":"hello", "protocol":1, "config":{
             "axTimeoutMs":3000,"maxResponseBytes":33554432,"screenshotTimeoutMs":30000,
-            "indicator":false,"preview":false,
-            "virtualScreen":{"width":800,"height":600}
+            "indicator":false
         }});
         writeln!(input, "{hello}").unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
@@ -727,7 +726,20 @@ fn private_headless_umbriel_activates_and_verifies_only_the_foreground_window() 
 
     let mut fixtures = Vec::new();
     for (title, pid) in [(ALPHA_TITLE, alpha_pid), (BETA_TITLE, beta_pid)] {
-        let app = driver.call("getApp", json!({"selector": pid.to_string()}));
+        let listed = driver.call("listApps", json!({}));
+        let selector = listed
+            .as_array()
+            .and_then(|rows| {
+                rows.iter().find_map(|row| {
+                    (row["pid"] == pid
+                        && row["id"]
+                            .as_str()
+                            .is_some_and(|id| id.starts_with("at-spi:")))
+                    .then(|| row["id"].as_str().unwrap().to_owned())
+                })
+            })
+            .unwrap_or_else(|| panic!("no route-qualified AT-SPI row for PID {pid}: {listed}"));
+        let app = driver.call("getApp", json!({"selector": selector}));
         let handle = app["appHandle"].as_str().expect("app handle").to_owned();
         assert_eq!(app["running"], true);
         let windows = wait_until(title, Duration::from_secs(6), || {
@@ -796,22 +808,6 @@ fn private_headless_umbriel_activates_and_verifies_only_the_foreground_window() 
     if let Some(plugin) = env::var_os("DSH_CUA_TEST_PLUGIN") {
         desktop.exercise_plugin(Path::new(&plugin), alpha_pid);
     }
-    // Even with its source temporarily unavailable, the preview must be a
-    // managed window on the host, not a layer-shell object. Never use a real
-    // display as the source. Pixel and resize checks live in ui_private.
-    let mut preview = desktop.base_command(Path::new(env!("CARGO_BIN_EXE_dsh-cua-ui")));
-    preview
-        .env("WAYLAND_DISPLAY", &desktop.wayland_socket)
-        .args(["preview", "wayland-missing"])
-        .arg(&runtime)
-        .args(["1280", "720"]);
-    desktop.spawn("preview", preview);
-    wait_until("managed preview on Umbriel", Duration::from_secs(6), || {
-        desktop.ensure_running("preview");
-        backend_windows().ok()?.into_iter().find(|row| {
-            row.app_id.as_deref() == Some("dsh-cua-preview") && row.title.contains("1280×720")
-        })
-    });
     desktop.shutdown();
     assert!(
         !runtime.exists(),
@@ -872,25 +868,15 @@ fn private_headless_umbriel_launches_a_current_desktop_visual_window() {
     .unwrap();
 
     let mut driver = Driver::start(&desktop);
-    let payload = json!({
-        "selector": "dsh-cua-launch-fixture",
-        "mode": "current",
-        "interaction": "visual",
-    })
-    .to_string();
-    let selector: String = payload.bytes().map(|byte| format!("{byte:02x}")).collect();
     let pending = driver.call(
         "getApp",
-        json!({"selector": format!("@linux-cua:getApp:1:{selector}")}),
+        json!({"selector": "visual:dsh-cua-launch-fixture"}),
     );
     assert_eq!(pending["running"], false, "{pending}");
     let handle = pending["appHandle"].as_str().expect("pending handle");
 
     let started = Instant::now();
-    let launched = driver.call(
-        "launchApp",
-        json!({"appHandle": handle, "mode": "current", "interaction": "visual"}),
-    );
+    let launched = driver.call("launchApp", json!({"appHandle": handle}));
     println!(
         "current visual launch returned in {:?}: {launched}",
         started.elapsed()

@@ -4,11 +4,11 @@ Working rules for coding agents in this repository. Start with [the project snap
 
 ## Development
 
-- Keep runtime changes under `src/cua-linux/`. TypeScript owns Host registration, configuration, guidance, and channel lifecycle; Rust owns native operations, identity and authorization checks, cancellation, and input enforcement. Never modify shared `@deepseek-ai/dsh-cua` packages.
-- Preserve explicit `mode`/`interaction` selection and strict versus best-effort guarantees. Fail closed on mismatch, ambiguity, stale observations, or uncertain side effects; never guess, silently fall back, or replay input.
+- Keep runtime changes under `src/cua-linux/`. TypeScript under `src/cua-linux/src/` owns Host registration, configuration, guidance, and channel lifecycle; Rust under `src/cua-linux/native/` owns native operations, identity and authorization checks, cancellation, and input enforcement. Never modify shared `@deepseek-ai/dsh-cua` packages.
+- Preserve explicit route selection through the route-qualified ids returned by discovery and strict versus best-effort guarantees. Fail closed on unqualified selectors, mismatch, ambiguity, stale observations, or uncertain side effects; never guess, silently fall back, or replay input.
 - Use standard protocols and runtime capability probes. Do not turn local desktop quirks into project-wide assumptions, and treat labels, titles, identifiers, and artwork as presentation or routing hints rather than identity or authorization.
 - Respect permission boundaries in tests, fixtures, guidance, skills, and helpers. Never bypass CUA consent, Portal prompts, or system-input approval, never expose Portal tokens, and never let tests touch the user's desktop or real input devices.
-- Change the TypeScript seam and Rust driver together when their config or internal protocol changes. Add regression coverage for changed behavior, including raw `cua` and program-mode paths where both exist.
+- Change the TypeScript seam and Rust driver together when their config or internal protocol changes. Add regression coverage for changed behavior, including raw `cua` and program paths where both exist. Use the official shared Computer Use API directly; do not add schema wrappers, program bridges, custom methods, or Linux-specific skills.
 - Run the applicable [offline checks](DEVELOP.md#offline-checks). Report skipped or desktop-only validation as unverified; mocks and unit tests are not real-desktop acceptance.
 
 ## Documentation and Git

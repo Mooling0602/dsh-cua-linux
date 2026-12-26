@@ -1,18 +1,15 @@
-//! Optional on-screen indication and preview, isolated in their own process.
+//! Optional on-screen indication, isolated in its own process.
 pub mod client;
 pub mod events;
 pub mod indicator;
-pub mod naming;
 pub mod paint;
-pub mod preview;
 
 use std::{env, path::PathBuf};
 
 #[cfg(test)]
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Socket of the compositor inherited by this process (the user's desktop,
-/// not the private virtual-screen session).
+/// Socket of the compositor inherited by this process (the user's desktop).
 pub fn host_socket() -> Option<PathBuf> {
     let display = env::var_os("WAYLAND_DISPLAY")?;
     if display.is_empty() {

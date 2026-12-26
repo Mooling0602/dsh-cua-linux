@@ -7,6 +7,10 @@ declare module 'node:url' {
   export function fileURLToPath(url: string | URL): string
 }
 
+declare module 'node:path' {
+  export function isAbsolute(value: string): boolean
+}
+
 declare module 'node:buffer' {
   export const Buffer: {
     from(value: string, encoding?: 'utf8' | 'base64url' | 'hex'): {

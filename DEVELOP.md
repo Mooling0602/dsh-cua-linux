@@ -2,25 +2,25 @@
 
 English · [简体中文](DEVELOP.zh.md)
 
-This guide covers source builds and the path from a Host call to a native operation. Use the [provider reference](src/cua-linux/README.md) for public behavior, the [packaging guide](docs/compatibility.md) for Desktop integration and the [roadmap](docs/roadmap.md) for designs that are not yet implemented.
+This guide covers source builds, the request path and offline checks. Public behavior lives in the [provider reference](src/cua-linux/README.md); Desktop integration requirements are in [Packaging and compatibility](docs/compatibility.md).
 
 ## Build from source
 
-Run commands from the repository root. The sole provider package is [src/cua-linux](src/cua-linux/). Use a C linker, stable Rust with Cargo, rustfmt and Clippy, Node.js 24 and TypeScript 6.0.3. The migrated layout was checked with Rust 1.99.1 and Node.js 24.21.0; these are reference versions, not minimum versions.
+Run commands from the repository root. The provider package is [src/cua-linux](src/cua-linux/). Use a C linker, stable Rust with Cargo, rustfmt and Clippy, Node.js 24 and TypeScript 6.0.3. Development used Rust 1.99 and Node 24.22.3 with the published `0.4.0-alpha.1` shared packages; these are observed versions, not minimum versions.
 
-- Resolve the dependencies and Host peers declared in [package.json](src/cua-linux/package.json) from the package or an ancestor. Provide Node types and a local TypeScript compiler for the npm commands below. There is no root npm project.
-- Use [Cargo.lock](src/cua-linux/Cargo.lock) next to the manifest. Cache its dependencies before working offline. The flake development shell supplies Node and the pinned compiler, not Rust or graphical test dependencies. With Nix, `nix run .#typescript --` can replace `npx --no-install tsc` below.
+- Resolve the dependencies and Host peers declared in [package.json](src/cua-linux/package.json) from the package or an ancestor. Supply Node type declarations and a local TypeScript compiler. There is no root npm project.
+- Keep [Cargo.lock](src/cua-linux/Cargo.lock) adjacent to its manifest. Cache dependencies before offline work. With Nix, `nix run .#typescript --` provides the pinned compiler. The flake is not a working packaged Desktop build.
 
 ```sh
 cargo build --manifest-path src/cua-linux/Cargo.toml --release --locked
 npx --no-install tsc -p src/cua-linux/tsconfig.json
 ```
 
-Cargo emits `dsh-cua-atspi` and `dsh-cua-ui` under `src/cua-linux/target/release/` by default. [tsconfig.json](src/cua-linux/tsconfig.json) emits ESM under `src/cua-linux/dist/`. These commands do not assemble an installed plugin.
+Cargo emits `dsh-cua-atspi` and `dsh-cua-ui` under `src/cua-linux/target/release/`; `dsh-cua-ui` runs only the optional Current Desktop indicator. TypeScript emits ESM and declarations under `src/cua-linux/lib/`, with `lib/index.js` as the package entry and `lib/types/index.d.ts` as its declarations. Copy the built helpers into the package's `bin/` layout; these commands do not assemble an installed plugin.
 
 ## Offline checks
 
-Use a populated dependency cache. Build the debug helper before passing its path to Node; use the actual output path if you override `CARGO_TARGET_DIR`.
+Use the locked dependency cache. Build debug helpers before passing their path to Node; adjust paths if `CARGO_TARGET_DIR` is set.
 
 ```sh
 cargo fmt --manifest-path src/cua-linux/Cargo.toml --all -- --check
@@ -31,52 +31,87 @@ node tests/native-contract.mjs src/cua-linux/target/debug/dsh-cua-atspi --pendin
 npx --no-install tsc -p src/cua-linux/tsconfig.json --noEmit
 ```
 
-For the Host checks, set `PLUGIN_DIR` to an absolute, trusted [assembled package](docs/compatibility.md#package-contents) with the declared dependencies. Rebuild it after changing the source. Do not pass a checkout or a bare executable. The `rc3` test filenames are retained for continuity; the checks validate the versions declared in the package manifest.
+For Host checks, set the argument to an absolute, trusted [assembled package](docs/compatibility.md#package-contents) whose own and ancestor `node_modules` resolve the declared `0.4.0-alpha.1` dependencies, including a matching `@deepseek-ai/dsh-cua`. Rebuild it after changing TypeScript or native source. Do not pass a checkout or bare executable.
 
 ```sh
 node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"
 node --expose-internals tests/seam.mjs "${PLUGIN_DIR:?}"
-node --expose-internals tests/native-rc3.mjs "${PLUGIN_DIR:?}"
-node --expose-internals tests/host-rc3.mjs "${PLUGIN_DIR:?}"
+node --expose-internals tests/native.mjs "${PLUGIN_DIR:?}"
+node --expose-internals tests/host.mjs "${PLUGIN_DIR:?}"
 ```
 
-The [test guide](tests/fixtures/README.md) maps these checks to their evidence and covers opt-in graphical fixtures. Do not run all ignored tests together: some need private services and one probes the live desktop.
+The [test guide](tests/fixtures/README.md) maps checks to evidence and opt-in graphical fixtures. Default Rust tests use isolated mocks or fixtures and do not touch the user's desktop, Portal or input devices. Ignored tests require separately arranged private services. Mocks and unit tests are not real-desktop acceptance.
 
-## Follow a request
+## Request path
 
-The baseline is [DSH `dsh-v0.3.0-rc.4` at `22a53e1`](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use). The rc.4 release changes Bash behavior and package versions, not Computer Use source behavior relative to rc.3. As with the Swift and C# providers, the shared package owns the Host contract, not the native implementation. Compare against that revision, not a locally patched installation.
+### Registration, configuration and guidance
 
-### Registration and guidance
+[src/index.ts](src/cua-linux/src/index.ts) validates configuration and calls shared `installCua` with Linux capabilities, guidance, shared permission parameters and a channel factory. Shared CUA owns application and system-input decisions, logging, screenshot admission and attachments. Rust returns PNG data, dimensions, native bounds, window ID and coordinate space; neither Linux layer constructs model content blocks. The provider rejects `simulateUserInput: true` before registration because Linux has no simulated-input activity tracking. Shared 0.4 enables system-input requests by default, requires first-request approval under default settings and still requires explicit per-call `useSystemInput: true`; Linux adds no bypass.
 
-[index.ts](src/cua-linux/index.ts) validates the provider configuration and calls `installCua` with the Linux capabilities, guidance, permission parameters and channel factory. Shared CUA owns application decisions, system-input approval, logging, screenshot admission and attachment storage. Rust returns the PNG, pixel dimensions, native bounds, window ID and coordinate space; neither Linux layer should construct model content blocks.
+The provider uses the shared tool schema and program object without wrapping or intercepting either one. It does not install custom raw/program compatibility layers, private schema envelopes, or Linux-specific skills. [src/guidance.ts](src/cua-linux/src/guidance.ts) composes shared Computer Use guidance with Current Desktop facts and exports `PLATFORM_GUIDANCE`, `linuxGuidance`, `GUIDANCE` and `PROGRAM_GUIDANCE`. Shared Host code resolves screenshot pixels or `normalized: true` ratios into window points, forwards signed relative `moveBy` deltas and adds system-input guidance for the active policy. `offerSkill` controls only the shared `computer-use` skill; Linux setup and launch policy are inline in the guidance. `screenshotTimeoutMs` defaults to 30 seconds and is capped by `timeoutMs` when the channel is built. `indicator` controls the optional indicator helper. `saveScreenCaptureAuthorization` controls only private Portal token persistence for visual monitor capture. The driver does not opt into shared held-input state, so no held-input reminder or held-input status/release methods are offered.
 
-[guidance.ts](src/cua-linux/guidance.ts) combines upstream guidance with Linux-specific instructions for raw and standalone calls. [skill.ts](src/cua-linux/skill.ts) owns only the supplementary procedures. Keep their inline fallback in sync when skills are disabled; do not fork the shared `computer-use` skill. Advertise optional facilities such as `heldInputState`, `windowRead` or native `prepare` only after implementing their lifecycle and testing cancellation.
+`CAPABILITIES` declares the official shared method names that Linux supports: `activate`, `click`, `findApps`, `getActionSchema`, `getApp`, `getCapabilities`, `getState`, `invoke`, `launchApp`, `listActions`, `listApps`, `listWindows`, `mouseMove`, `performAction`, `pressKey`, `screenshot`, `sendKeyEvent`, `setValue` and `toggleMouse`. It does not advertise `show`, `setInteraction`, `typeText`, `paste`, `scroll`, `drag` or `selectText`. Methods are dispatched by the shared executor and Rust driver; unsupported operations fail without silent emulation.
 
-### Linux options and the shared contract
+### Route-qualified selection and shared contract
 
-1. [linux-interface.ts](src/cua-linux/linux-interface.ts) retains the registered raw tool object, extends its schema and wraps execution. For programs it intercepts `tools.include` to reach the private `PtcToolRegistry` binding. [linux-bridge.ts](src/cua-linux/linux-bridge.ts) adds Linux methods to the program objects while retaining the normal App methods. The include wrapper is removed on disposal.
-2. The shared request parser rejects unknown fields. Internally, selection travels in a versioned `selector` envelope. Interaction changes and pending-launch configuration use tagged `listActions` requests in `elementId`. This keeps the shared `access.run` handle and revocation checks in the path. These envelopes are not public calls.
-3. [contract.rs](src/cua-linux/native/contract.rs) and [main.rs](src/cua-linux/native/main.rs) decode the envelopes and check the embedded handle against the request. Change both ends together. Recheck schema mutability, inclusion order, disposal and both tool modes on every shared-package upgrade; this is not a stable upstream hook.
+Linux routes are carried only in the application ids returned by discovery. `listApps` returns running rows with `at-spi:<raw>` or `visual:<raw>` ids and matching `identity` values. `findApps` adds each idle installed entry twice, once per route, with `identity: null`; query matching, `maxAppMatches`, and the response limits stay shared/provider behavior. The raw id depends on the discovered object: AT-SPI rows use the accessibility session identity, visual rows use fresh locator hints, and idle entries use the desktop-entry id.
 
-### Native connection
+Native `getApp` accepts only a nonempty `selector` string and decodes the exact `at-spi:` or `visual:` prefix before choosing a target. Plain names, empty raw ids, unknown prefixes, and extra public options fail before consent or dispatch. The program form is `cua.getApp(selector)` with the same returned string; there is no `interaction` or `mode` option. Raw `launchApp` accepts only `{ appHandle }`, and `app.launch()` accepts no arguments and uses the route already bound to the handle. Only pending installed-entry handles cross to running; already-running handles never launch a second instance. There is no `setInteraction` control and no automatic route switch.
 
-[native-runtime.ts](src/cua-linux/native-runtime.ts) starts one helper per Agent or permission query. Its first stdin line is a private `{"type":"hello","protocol":1,"config":{...}}` frame with Linux settings, deadlines and response limits. Keep the startup schema, byte limits and protocol version aligned with the helper. Subsequent traffic uses the shared `NativeClient` JSONL protocol with one request in flight. On cancellation or disconnect, clean up owned resources and invalidate observations rather than replaying requests.
+Discovery shaping and selection live in [native/apps.rs](src/cua-linux/native/apps.rs). Shared `installCua` owns consent, session and saved grants, approval presentation, system-input admission and the shared object facade. The provider adds no private application grant, no system-input bypass and no modification to shared `@deepseek-ai/dsh-cua` packages. Recheck the shared method inventory and provider capabilities on upgrades; package tests fail if Linux advertises a method or option outside the shared shape.
+
+### Native channel
+
+[src/native-runtime.ts](src/cua-linux/src/native-runtime.ts) starts one helper per Agent or permission query. Its first stdin line is a private `{"type":"hello","protocol":1,"config":{...}}` containing Linux limits, `indicator` and `saveScreenCaptureAuthorization`. `simulateUserInput` is rejected before the channel starts and never enters the hello frame. The startup frame is capped at 8192 bytes including newline and produces no reply. Subsequent frames use the shared `NativeClient` JSONL protocol with one request in flight. On cancellation or disconnect, clean up owned resources and invalidate observations rather than replaying requests.
 
 ## Native invariants
 
-| Area | Where to make changes | Invariant |
+| Area | Modules | Invariant |
 | --- | --- | --- |
-| Discovery and identity | [apps.rs](src/cua-linux/native/apps.rs), [world.rs](src/cua-linux/native/world.rs), [atspi.rs](src/cua-linux/native/atspi.rs) | A strict instance key includes environment, PID, start ticks and executable. Correlate the accessibility bus, unique peer and object path. Never merge a `DesktopVisual` locator into this key. Advance the observation generation only after a successful rebind; clear snapshots and frames together. |
-| Startup | [launch.rs](src/cua-linux/native/launch.rs) | Run the approved desktop entry in a new process group. Match a fresh target, using group membership where available and only a best-effort alias match for PID-less visual windows. Failed association must not leave a usable pending handle or kill unrelated processes. |
-| Desktop state | [desktop.rs](src/cua-linux/native/desktop.rs), [wlroots.rs](src/cua-linux/native/desktop/wlroots.rs), [x11.rs](src/cua-linux/native/x11.rs), [focus.rs](src/cua-linux/native/focus.rs) | Keep foreground checks separate from activation requests. Probe protocols, not desktop names. XWayland is not the authority for a Wayland desktop. |
-| Observation | [tree.rs](src/cua-linux/native/tree.rs), [capture.rs](src/cua-linux/native/capture.rs), [portal.rs](src/cua-linux/native/portal.rs), [current_visual.rs](src/cua-linux/native/current_visual.rs), [visual.rs](src/cua-linux/native/visual.rs) | Keep accessibility snapshots, Portal window images, output-local frames and verified private-window frames distinct. Recheck identity and geometry across capture. Never expose restore tokens in protocol results or logs. |
-| Input | [input.rs](src/cua-linux/native/input.rs), [uinput.rs](src/cua-linux/native/uinput.rs), [seat.rs](src/cua-linux/native/seat.rs) | Validate before opening a device and again at dispatch where required. Release only synthetic state owned by the connection. Private Unicode typing maps batches onto 36 US alphanumeric keys and delays keymap restoration by 10 ms so clients can consume the events. |
-| Feedback | [overlay.rs](src/cua-linux/native/overlay.rs), [UI modules](src/cua-linux/native/ui/), [ui_main.rs](src/cua-linux/native/ui_main.rs) | The separate UI process embeds [its own labels](src/cua-linux/native/ui/labels.json). It is not a source of target identity or input permission. Keep preview feedback out of the captured surface. |
+| Discovery and identity | [apps.rs](src/cua-linux/native/apps.rs), [world.rs](src/cua-linux/native/world.rs), [atspi.rs](src/cua-linux/native/atspi.rs) | A strict AT-SPI application key includes bus instance, peer, PID, executable and process lifetime. Never merge a visual locator into that identity. Connection loss invalidates handles, snapshots and frames. Route prefixes are part of the provider-issued selector; unknown or unqualified selectors fail closed. |
+| Startup | [launch.rs](src/cua-linux/native/launch.rs) | Run the approved entry in its own session/process group. Match a new accessible or visual target in that launch group. Failed or timed-out association stops only the new group and revokes the pending handle. Never kill unrelated processes. |
+| Desktop authority | [desktop.rs](src/cua-linux/native/desktop.rs), [desktop/wlroots.rs](src/cua-linux/native/desktop/wlroots.rs), [desktop/outputs.rs](src/cua-linux/native/desktop/outputs.rs), [x11.rs](src/cua-linux/native/x11.rs), [focus.rs](src/cua-linux/native/focus.rs) | Probe protocols, not desktop names. X11 is disabled whenever Wayland is present, including XWayland. Keep backend foreground verification separate from activation requests. |
+| Capture and visuals | [capture.rs](src/cua-linux/native/capture.rs), [portal.rs](src/cua-linux/native/portal.rs), [tree.rs](src/cua-linux/native/tree.rs), [current_visual.rs](src/cua-linux/native/current_visual.rs), [visual.rs](src/cua-linux/native/visual.rs) | Keep accessibility snapshots, Portal window images, selected-output frames and platform geometry distinct. Recheck identity and bounds across capture. Never expose restore tokens in replies or logs. |
+| Input | [input.rs](src/cua-linux/native/input.rs), [uinput.rs](src/cua-linux/native/uinput.rs), [focus.rs](src/cua-linux/native/focus.rs) | Shared Host code already converted pixels or normalized ratios into window points. Validate explicit permission, exact signed int32 relative deltas, target and foreground before opening a device and again before dispatch. Relative `moveBy` consumes no frame, uses the dedicated relative pointer virtual device, requires the current visual display window id or an AT-SPI row, and reports requested nonzero motion rather than a final pointer position. Optional activation `windowId` selects only that visible AT-SPI row or the current grant/epoch visual display window. Release only synthetic state owned by this connection. Reject stale or ambiguous geometry. |
+| Feedback | [overlay.rs](src/cua-linux/native/overlay.rs), [ui](src/cua-linux/native/ui), [ui_main.rs](src/cua-linux/native/ui_main.rs) | The optional indicator is a separate best-effort process. It is never target identity, focus authority or input permission. Failures never cancel the operation. |
 
-### Virtual Screen lifecycle and appearance
+## Current Desktop behavior
 
-[session.rs](src/cua-linux/native/session.rs) owns the private runtime directory, headless Sway, session and accessibility buses, and child cleanup. A failed window query is not proof of an empty session. Do not forward a failed private operation to the host seat.
+AT-SPI discovery and actions use the logged-in accessibility registry. Capture uses the XDG Portal window-only picker for each screenshot; successful Portal pixels are not coordinate authority. In complete X11 sessions, unambiguous EWMH placements can replace toolkit-local window bounds in returned rows. Wayland sessions with no authoritative global placement leave them as reported.
 
-A bare compositor has no host XSettings daemon. Forward a nonempty `GTK_THEME` first; otherwise query host `gsettings` and choose a `-dark` variant only if requested and installed. Leave the theme unset if detection fails. Qt inherits its own environment, plugin paths and shared configuration. With `XDG_CURRENT_DESKTOP=sway`, automatic Qt theme detection can differ from the host; do not guess a platform theme from the desktop name.
+The deliberately coarse Current Desktop visual path discovers fresh title/app-ID locators from advertised Wlroots or EWMH management interfaces. Selecting a `visual:` id stores routing hints only. The target exposes one display observation surface; the first successful capture uses the Portal monitor picker, reuses that ScreenCast session for the same driver connection, and records the selected output's compositor-space rectangle and displayed size. Pixels and input are best-effort: the driver never claims that a particular application owns the selected output. The optional `saveScreenCaptureAuthorization` flag sends only Portal's `persist_mode` and restore token through a closed, private, lock-serialized owner. Disabling it attempts to remove the local file; Portal can still prompt or revoke.
 
-The solid backing color for transparent surfaces comes from the Portal `org.freedesktop.appearance` color scheme: white for light, black for dark or unknown. It is not a wallpaper setting. The native handshake rejects the obsolete `background`, `theme` and `gtkTheme` fields.
+Strict AT-SPI input needs authoritative foreground state and explicit `useSystemInput: true` on every call. Shared 0.4 enables system-input requests by default and asks approval for the first explicit request unless configured otherwise; if the profile or configuration blocks requests, the shared schema and driver fail closed. The driver opens `/dev/uinput` lazily after validation and revalidates foreground after device discovery. `typeText` is unavailable on the Current Desktop because the shared interface has no per-call system-input flag; `paste`, `scroll`, `drag` and `selectText` are also not advertised. `simulateUserInput: true` is rejected instead of silently emulated. Visual input is global `uinput` after explicit system-input approval: keyboard goes to current focus; absolute pointer movement/click uses a fresh selected-output frame and a readable global layout. Relative `moveBy` needs neither but requires the current grant/epoch display window id; AT-SPI `moveBy` requires the selected row to be the authoritative foreground target. Neither route is confined to the hinted application, and `systemPointerMoved` reports requested nonzero motion rather than the final pointer position. Shared 0.4 may call `activate` with the selected `windowId` before approved `moveBy` dispatch; Linux selects only that visible AT-SPI row or requires the current visual display window id. Never claim application confinement or replay uncertain input.
+
+## Source layout
+
+```text
+src/cua-linux/
+  package.json, tsconfig.json   Official-style package manifest and TS build
+  README.md, README.zh.md       Bilingual provider reference
+  README.i18n.yaml              Per-section bilingual consistency hashes
+  src/
+    index.ts                    Host provider registration, Config and capabilities
+    guidance.ts                 Shared guidance plus Current Desktop policy
+    native-runtime.ts           Private hello frame and native channel lifecycle
+    node-shims.d.ts             Minimal Node declarations for offline TypeScript
+  lib/                          Generated ESM, source maps and types (not committed)
+  locale/{en,zh}.json           Provider metadata and setting copy
+  Cargo.toml, Cargo.lock        Rust driver build
+  native/
+    main.rs, runtime.rs         JSONL loop, bounds, cancellation and routing
+    lib.rs, world.rs            World/handles, generations, grants and authorization
+    apps.rs, atspi.rs, tree.rs  Discovery, route ids, accessibility and actions
+    capture.rs, portal.rs       Image checks, ScreenCast and private token storage
+    current_visual.rs, visual.rs, desktop.rs
+                                Coarse Current Desktop visual path and protocol probes
+    desktop/{wlroots,outputs}.rs, x11.rs, focus.rs
+                                Foreground authority, activation, layout probes
+    input.rs, uinput.rs, overlay.rs, ui/, ui_main.rs
+                                Input policy, synthetic devices and indicator
+tests/                          Native contracts, Host seam tests and private fixtures
+nix/                            Legacy build definitions and pinned TypeScript compiler
+flake.nix, flake.lock           Declared flake outputs
+```
+
+There is no private display/session implementation in this tree. The Nix driver/provider definitions still point at the former source layout; they are not evidence of a current packaged build.

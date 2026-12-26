@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const directory = resolve(process.argv[2] ?? '')
-assert(process.argv[2], 'Usage: node tests/native-rc3.mjs /absolute/plugin/directory')
+assert(process.argv[2], 'Usage: node tests/native.mjs /absolute/plugin/directory')
 const installed = createRequire(join(directory, 'package.json'))
 assert.equal(installed('@deepseek-ai/dsh-cua/package.json').version, installed('./package.json').dependencies['@deepseek-ai/dsh-cua'])
 const cua = createRequire(installed.resolve('@deepseek-ai/dsh-cua/package.json'))
@@ -15,7 +15,7 @@ const load = name => import(pathToFileURL(cua.resolve(`@deepseek-ai/${name}`)))
 const local = path => import(pathToFileURL(join(directory, path)))
 
 const { NativeClient } = await load('dsh-cua/native-client')
-const { createLinuxChannelFactory } = await local('dist/native-runtime.js')
+const { createLinuxChannelFactory } = await local('lib/native-runtime.js')
 
 function spawnProcess(spec) {
   assert.equal(spec.stdio.stderr.maxBytes > 0, true)
@@ -50,8 +50,7 @@ function spawnProcess(spec) {
 
 const config = {
   indicator: false,
-  preview: false,
-  virtualScreen: { width: 640, height: 480 },
+  saveScreenCaptureAuthorization: false,
   timeoutMs: 5000,
   screenshotTimeoutMs: 5000,
   axTimeoutMs: 3000,

@@ -2,8 +2,8 @@
 //! Umbriel-specific metadata. It is not linked into the driver. Consent is
 //! modelled as explicit test decisions so the real Host approval UI is not
 //! touched; this can prove enforcement order and effects, not the UI flow.
+use super::private_seat::Seat;
 use super::umbriel_ipc::{capture_toplevel, ipc_outputs, ipc_windows, CapturedImage, IpcWindow};
-use dsh_cua_linux_driver::seat::Seat;
 use std::{
     collections::HashMap,
     fs,

@@ -1,130 +1,126 @@
 ---
-description: "Choose an environment and interaction, configure the Linux provider and operate applications through Computer Use."
+description: "Operate Linux Current Desktop applications through shared Computer Use application and window objects."
 kind: "package-reference"
 ---
 
 # @mooling0602/dsh-cua-linux
 
-English · [简体中文](README.zh.md)
+English | [中文](README.zh.md)
 
-This reference describes the Linux options and behavior of `cua` and `cua_run_code` for the DSH version declared in [package.json](package.json). For a first task, see [Getting started](../../README.md#getting-started). For Desktop integration, see [Packaging and compatibility](../../docs/compatibility.md).
+## Summary
 
-## Choose an interaction
+This package installs the Linux Computer Use provider through the shared `@deepseek-ai/dsh-cua` executor. It targets only the logged-in user's **Current Desktop** and exposes the standard `cua` raw operations and `cua_run_code` program object. Application selectors returned by discovery are route-qualified: `at-spi:` selects a strict AT-SPI application, while `visual:` selects a deliberately best-effort title or app-ID locator for one user-selected output. Application access, system-input approval, observations, and native dispatch remain separate. This page describes Linux behavior; the shared package owns authorization, tool registration, logging, and the object facade.
 
-Choose `mode` and `interaction` independently. The mode names an execution environment, not a monitor or workspace. Prefer AT-SPI when you need to identify an application or act on a specific control.
+## Table of Contents
 
-| `mode` | `interaction` | Target and observation | Input scope |
-| --- | --- | --- | --- |
-| `current` | `at-spi` | Accessible application and tree. Portal captures a window chosen by the user, without attesting ownership. | Element actions and foreground-checked system keys. No coordinate pointer input. |
-| `current` | `visual` | Best-effort lookup by title or app ID. The image shows **one entire user-selected output**, not the named window. | Global system input. Keys go to whatever is focused and clicks may reach other apps. |
-| `virtual` | `at-spi` | Accessible application on the private bus, with private window capture. | Element actions and private keyboard and pointer. |
-| `virtual` | `visual` | Verified private process and window, including apps without an accessibility tree. | Private keyboard and pointer. No synthetic elements. |
+- [Setup and configuration](#setup)
+- [Interface semantics](#interface-semantics)
+- [Interaction rules](#interaction-rules)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
-Check `cua.getCapabilities()` before acting. The advertised methods, keyboard scopes, accessibility, `screenRecording` and system-input flags describe available facilities, not consent or support for every target. Stop if `sessionLocked` is true; if unknown, verify an unlocked session first. Never change environment or use weaker interaction automatically after failure.
+<a id="setup"></a>
+## Setup and configuration
 
-## Configuration
+The provider targets only DSH `0.4.0-alpha.1` on Linux x86_64 or aarch64 and declares `engines.dsh: ^0.4.0-alpha.1`. It keeps no compatibility layer for older DSH releases. Keep the package directory and its declared peer dependencies available to the Host. Source lives under [src](src/), native code under [native](native/), and the TypeScript build emits `lib/index.js` with declarations under `lib/types/`. Run `npx --no-install tsc -p src/cua-linux/tsconfig.json` from the repository root after resolving the declared dependencies; the Rust helper is built with `cargo build --manifest-path src/cua-linux/Cargo.toml --locked`.
 
-Set these fields under `config` in the `cua-linux` row. The example shows the Linux-specific defaults.
+The package does not ship a built helper in this source tree. Install `bin/dsh-cua-atspi` beside `lib/`; the default helper path is the sibling `bin/dsh-cua-atspi` executable. The optional indicator helper `bin/dsh-cua-ui` is looked up beside it. Set `helperPath` to the absolute path of another trusted helper if needed. The Nix driver and provider definitions still describe the former source layout and are not a working installation recipe; see [Packaging and compatibility](../../docs/compatibility.md).
+
+Configure the provider through its `cua-linux` entry. All fields are optional:
 
 ```yaml
-config:
-  indicator: true
-  preview: true
-  saveScreenCaptureAuthorization: false
-  virtualScreen:
-    width: 1280
-    height: 720
+- id: cua-linux
+  config:
+    indicator: true
+    saveScreenCaptureAuthorization: false
+    screenshotTimeoutMs: 30000
 ```
 
-| Field | Effect and limits |
-| --- | --- |
-| `virtualScreen.width`, `virtualScreen.height` | Output pixels. Each must be an integer from 1 to 16384, with at most 40,000,000 pixels in total. These are the only private-screen options. |
-| `preview` | Shows an ordinary resizable host window. It requests floating placement on first map; the host compositor decides. |
-| `indicator` | Enables optional [visual feedback](#visual-feedback). Turning it off does not disable input. |
-| `saveScreenCaptureAuthorization` | **Preferences → Save screen capture authorization** in builds with the Linux settings UI. Controls [Portal reuse](#portal-authorization), not application or input approval. |
-| `helperPath` | Defaults to the packaged `../bin/dsh-cua-atspi` relative to the compiled entry point. An override must be an absolute path to a matching driver. |
-| `screenshotTimeoutMs` | Defaults to `30000`, capped by `timeoutMs`. Includes the time the user spends choosing a source. |
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `indicator` | `true` | Enables the optional layer-shell indicator helper. It is best-effort feedback only; its failures never cancel or change an operation. |
+| `saveScreenCaptureAuthorization` | `false` | Allows the driver to keep Portal's opaque monitor restore token in private local state for later visual captures. It does not bypass a picker or authorize input. |
+| `screenshotTimeoutMs` | `30000` | Deadline for one capture, including the user's time in a picker; capped by `timeoutMs` when the channel is created. |
+| `helperPath` | package `bin/dsh-cua-atspi` | Absolute path to the native helper executable. Relative paths are rejected. |
+| `agentPreset` | `ptc` | Shared CUA preset selection. With the default, the raw `cua` tool is available to the selected preset and programs use `cua_run_code`. |
+| `offerSkill` | `true` | Registers the shared `computer-use` skill while a skill registry is mounted. No Linux-specific skill is registered. |
+| `maxElements` / `maxDepth` | `2000` / `25` | Default accessibility traversal limits for one read; the shared request can raise or lower them per call. |
+| `blockSystemInput` / `requireSystemInputApproval` / `approvalTimeoutMs` | shared CUA defaults: unset / `true` / `30000` | Shared controls for explicit system input. Leaving `blockSystemInput` unset allows requests; under the default approval policy the first explicit request asks for permission. Linux adds no bypass, and every supported explicit call still requires `useSystemInput: true`. |
+| `simulateUserInput` | `false` | Shared setting accepted only as `false`. Setting it to `true` is rejected when the provider starts because Linux does not provide simulated-input activity tracking; it is never silently ignored. |
 
-Shared CUA fields retain their meaning. `approvalTimeoutMs` controls approval questions, not native operations. `screenshotTarget` controls delivered image limits; it does not change the desktop's logical size. Tool presentation and skills are described under [Model experience](#model-experience).
+Other `CuaConfig` fields use the shared package's defaults and validation. The driver accepts only the Current Desktop session environment; it does not read `mode`, `virtualScreen`, or `preview` settings.
 
-## Discovery, consent and launch
+<a id="interface-semantics"></a>
+## Interface semantics
 
-`cua.listApps()` and `cua.getState().apps` list observable running targets. Strict instances appear once per process and environment, with a process-lifetime `id` shared across bindings. Current Desktop visual rows use the raw title or, if empty, the app ID. Their `id` is a temporary locator, not a PID or persistent window identifier. Names have no screen or interaction suffix.
+### Application discovery
 
-`cua.findApps(query)` also includes installed entries not already represented by a matching running executable or name. Pass `null` or an empty string for all entries. Idle entries have `isRunning: false` and `identity: null`. Use the returned `id` unchanged; where applicable, disambiguate using the returned `identity` or PID string. A unique raw title or app ID can also select a Current Desktop visual locator. An icon is only a display hint.
+`cua.listApps()` returns running accessible applications and fresh Current Desktop visual locators. AT-SPI rows carry `id` and `identity` values prefixed with `at-spi:`; visual rows carry `visual:` prefixed values. Visual locators are derived from current title or app-ID hints and are not persistent process or window identity. `cua.getState().apps` comes from `listApps()`.
 
-| Program call | Raw method and required `params` |
-| --- | --- |
-| `cua.getApp(selector, { mode, interaction })` | `getApp` → `{ selector, mode, interaction }` |
-| `app.launch({ mode, interaction })` | `launchApp` → `{ appHandle, mode, interaction }` |
-| `app.setInteraction(interaction)` | `setInteraction` → `{ appHandle, interaction }` |
+`cua.findApps(query)` returns the same running rows plus installed desktop entries not already represented. Every idle installed entry appears twice, once with an `at-spi:` id and once with a `visual:` id; idle rows have `identity: null` and `isRunning: false`. Queries are case-insensitive literal substring matches on display names. `""` and `null` list all candidates. A nonempty query must contain a non-whitespace character and is bounded by `maxAppMatches`; excessive matches fail instead of truncating. Discovery never launches an application or requests consent.
 
-Missing, invalid or extra selection options fail before consent or launch. A running match only in another environment yields `APP_MODE_MISMATCH`; multiple matches yield `AMBIGUOUS_APP`; a missing binding yields `INTERACTION_UNAVAILABLE`.
+Treat every returned `id` as opaque and pass it unchanged. Labels, titles, application names, and icons are presentation or routing hints only. A visual id can disappear or change meaning as windows change, while an AT-SPI id names the accessible application discovered in the current session.
 
-`getApp` requests application access through DSH. Linux marks application grants `persistable: false`; do not rely on a remembered allow across connections. Selection does not read a tree, activate a window, choose a display or approve system input. After denial or revocation stop using the app. Obtain explicit permission before asking again and discard affected handles.
+### Application and window selection
 
-If only a stopped installed entry matches, consent normally completes launch inside `getApp` and returns the same handle, now running. Current Desktop launch needs an accessibility registry or visual backend matching the requested interaction. A launcher that hands off to another process group or fails to expose a fresh target within 25 seconds can leave no usable handle. Explicit `launchApp` is only for still-pending handles in their original environment; it may change the interaction before launch but cannot start another instance.
+`cua.getApp(selector)` accepts only a route-qualified id from `listApps` or `findApps`; there is no interaction option, mode option, or unqualified selector. The `at-spi:` prefix selects the accessible application route. The `visual:` prefix selects a fresh best-effort locator route and, for capture, one user-selected output. Plain names, unknown prefixes, empty selectors, and extra options fail before consent. Do not infer a route from a label or silently switch routes after failure.
 
-Read `linux-app-launch` before launching. If startup flags or environment variables cannot be supplied through CUA, a user-authorized shell launch is a Linux exception. It gives no handle: rediscover the app and request access before operating it. Never use that route to bypass a refusal.
+The first selection of an application in a conversation uses the shared Computer Use consent flow. The returned `App` has an `appHandle` and does not read an accessibility tree or activate a window. A running selection returns `running: true`. Selecting an idle installed entry returns a pending handle with `running: false`; after approval, the shared flow calls `launchApp` for that handle and returns it once the new target is matched. A denied, failed, timed-out, or ambiguous launch leaves no usable handle; re-observe before selecting again.
 
-### Switching interactions
+Raw `launchApp` accepts only `{ appHandle }`. The program method `app.launch()` takes no arguments and uses the route already bound to the handle. Only a still-pending handle can be launched; launching an already-running handle fails instead of starting another instance. The driver starts the approved entry in its own session and process group, waits for a fresh target of that route, and stops only that new group on failure or timeout. It never reuses an unrelated running process as launch evidence. If startup flags, environment variables, or arguments cannot be expressed by the desktop entry, a user-authorized direct shell launch is a narrow startup exception only; rediscover the application and obtain a fresh `getApp` handle before operating it.
 
-On the Virtual Screen, both bindings must uniquely identify the same live process. Switching returns `{ interaction, changed }` without relaunching. After `changed: true`, call `app.getWindows()` again and discard old window objects, element IDs, snapshots, images and coordinates. Switching back does not restore them. Failure preserves the previous preference.
+The provider does not advertise `setInteraction`, `show`, or `window.show`, and there is no automatic route switch. Select the other route's returned id with a fresh `getApp` if it was offered. Window IDs are scoped to the selected application handle; pass them unchanged to app or window methods.
 
-On the Current Desktop, use a separate `getApp` in either direction. In-place changes return `INTERACTION_UNAVAILABLE` because the visual locator has no verified process identity. Repeating the current choice returns `changed: false`; for a visual locator that is not a liveness check.
+### Permission and system-input controls
 
-## Windows and accessible actions
+Application access and system-input approval are separate. The shared executor owns consent, denial, revocation, and approval presentation; the Linux native layer checks handle generation, target identity, and authorization again before use. Application icons are display data only and never establish identity or consent.
 
-Use `app.getWindows()` (raw `listWindows`), then `app.getWindow(windowId)` with the opaque ID. Selecting a window does not take focus. Native Wayland accessibility bounds can be window-local. For Current Desktop visual access the sole observation window has placeholder bounds until a successful capture; `getState` describes the observation surface rather than returning a tree.
+Every supported explicit system keyboard or pointer call requires `useSystemInput: true` on that call. Omitting it or passing `false` fails before device access. Shared CUA 0.4 allows system-input requests by default (`blockSystemInput` is unset), requires approval for the first explicit request under the default `requireSystemInputApproval: true` policy, and uses the shared `approvalTimeoutMs` default of 30 seconds. If the profile disables system input, the shared schema rejects `useSystemInput: true`, and no Linux layer may bypass that refusal. AT-SPI element actions such as `invoke`, `performAction`, and `setValue` can remain usable without system input when the observed element exposes the action. Portal window screenshots are observations, not permission to inject input. See the shared [Computer Use package](https://github.com/deepseek-ai/deepseek-harness) for profile controls and consent persistence; this package adds no private grant or system-input policy.
 
-| Operation | Contract |
-| --- | --- |
-| `window.getAccessibilityTree()` (raw `getState`) | Full numbered AT-SPI tree; `showDiff` is ignored. `includeMenus` and `details` expand the result. `maxElements` defaults to 2000 (maximum 10000); `maxDepth` defaults to 25 (maximum 100). A new read invalidates older IDs. |
-| `listActions`, `getActionSchema`, `performAction` | Use exact advertised labels from the current tree. Linux actions take no extra argument. Visual-only targets return `UNSUPPORTED_OPERATION` for element actions. |
-| `invoke`, `setValue`, `click` | Prefer `invoke` for the default action. It can choose a sole unnamed button action but never guesses among several. Use `setValue` on editable controls or `click` with a current element ID. These accessibility actions need no system input. |
-| `app.activate()` | Current Desktop only. Explain the focus change first. AT-SPI checks the foreground window and reports `dispatched: false` if already active. Visual lookup requests activation of a unique match or uniquely active candidate and returns `foregroundChanged: null`. Verify it with a fresh image. |
+<a id="interaction-rules"></a>
+## Interaction rules
 
-Activation and Current Desktop visual discovery require EWMH in a complete X11 session, or one `zwlr_foreign_toplevel_manager_v1` and one `wl_seat` on Wayland. XWayland, the AT-SPI `ACTIVE` state and a working Portal are not substitutes. There is no dedicated GNOME Shell or KWin adapter. Background restore (`show`), clipboard `paste`, `selectText`, `scroll` and `drag` are not provided. Do not substitute typing for a clipboard request.
+1. Call `cua.getCapabilities()` before choosing an operation. Linux advertises `activate`, `click`, `findApps`, `getActionSchema`, `getApp`, `getCapabilities`, `getState`, `invoke`, `launchApp`, `listActions`, `listApps`, `listWindows`, `mouseMove`, `performAction`, `pressKey`, `screenshot`, `sendKeyEvent`, `setValue`, and `toggleMouse`. It does not advertise `show`, `setInteraction`, `typeText`, `paste`, `scroll`, `drag`, or `selectText`; do not substitute an unlisted method or silently emulate it.
+2. AT-SPI reads return a full accessibility tree with opaque element IDs from the current snapshot. Read before using an element ID; any new read or changed identity invalidates the old snapshot. `includeMenus` and `details` expand the observation, and `maxElements` and `maxDepth` override configured traversal limits for one read. `performAction` requires an exact advertised action name, `invoke` uses the default action, and `setValue` writes an editable control. A visual locator has no accessibility tree; inspect a fresh screenshot instead.
+3. For AT-SPI screenshots, each request uses the XDG desktop portal's window-only ScreenCast picker. The returned image is restricted to the selected window but does not prove its AT-SPI owner, so it must not authorize coordinate input. For visual capture, the first successful request asks the user to choose one monitor/output through the Portal picker; the driver reuses that ScreenCast session and the selected output's compositor rectangle for later captures until cancellation, denial, failure, revocation, or channel exit. The image covers the whole selected output and does not prove which application or window is visible. Never select, approve, dismiss, or bypass a Portal prompt through CUA, scripts, simulated input, or another tool.
+4. `saveScreenCaptureAuthorization: true` permits only the driver to persist Portal's opaque restore token through the Portal owner at `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token` (falling back to `~/.local/state/...`). Never read, print, edit, or copy that token; it is not application-authority evidence and Portal may still prompt or revoke. Turning the option off attempts to remove the local copy without changing the system grant. On cancellation or denial, wait for explicit user permission before trying a picker again; on timeout or another failure, explain what happened and do not automatically reopen the prompt.
+5. Strict AT-SPI activation uses complete X11 EWMH authority or an advertised wlroots foreign-toplevel manager on supported Wayland desktops. It verifies an exact, unambiguous foreground target and fails closed when authority is unavailable or ambiguous; an AT-SPI `ACTIVE` state alone is not foreground proof. Visual activation freshly matches the stored title or app-ID hint, sends one backend request, and reports dispatch without proving focus. When shared 0.4 approves system input for `mouseMove` with `moveBy: true`, it may first call `activate` with the selected `windowId`; Linux then activates only that visible AT-SPI row and fails closed if it is absent or offscreen. A visual activation with `windowId` accepts only the current grant/epoch display window id. Either route requires a fresh observation before relying on an earlier tree, bounds, or frame.
+6. AT-SPI system input verifies the selected application and authoritative foreground target before opening `/dev/uinput` and again before dispatch. Visual input is global best-effort `uinput`: keyboard input goes to whatever currently has focus, absolute pointer actions require a fresh selected-output frame and readable output layout, and none is guaranteed to remain inside the hinted application. Coordinates are window points: the shared Host resolves screenshot pixels or `normalized: true` ratios into window points and strips `normalized` before native dispatch. The retired `relative` coordinate flag is not part of the 0.4 API. `mouseMove` with `moveBy: true` instead sends signed 32-bit `[dx, dy]` for one selected window through a dedicated relative pointer uinput device. It needs no screenshot, accessibility tree, or output layout; AT-SPI requires the selected window to be the verified foreground target, while visual requires the current display window id bound to that grant and epoch. `systemPointerMoved` is true only when the requested delta is nonzero; it reports requested motion, not the final pointer position. Supported modifiers are `ctrl` (or `control`), `alt`, `shift`, and `super`; pointer buttons are `left`, `right`, and `middle`. Held keys or buttons are owned by the native connection until matching up events; send them promptly and never replay uncertain input.
+7. `typeText` is not advertised because the shared `typeText` operation has no per-call `useSystemInput` flag, while Current Desktop input requires it. Use AT-SPI `setValue` for editable controls. `paste` is not implemented; `scroll`, `drag`, and `selectText` are not advertised. `simulateUserInput: true` is rejected when the provider starts because Linux does not simulate user activity. Prefer observed accessibility actions where available. Treat `dispatched` as dispatch evidence, not confirmation of the intended effect.
+8. The shared guidance includes the Linux AT-SPI setup procedure and launch policy inline. No Linux skill is registered. A user-authorized direct shell launch is allowed only for startup options that CUA cannot express; it does not bypass application consent, Portal prompts, or system-input approval, and the resulting application must be rediscovered and selected again.
 
-If AT-SPI appears unavailable, explain the accessible option before proposing visual access. Read `linux-at-spi-setup` before helping with checks, enabling or restoring it. DSH does not enable accessibility. Changing the setting requires permission, may persist and lets local assistive clients read supported trees. Diagnose session-specific failures within scope; obtain separate approval for installations, privilege changes and restarts.
+<a id="model-experience"></a>
+## Model Experience
 
-## Screenshots and coordinates
+### Native application operations
 
-`window.getScreenshot()` (raw `screenshot`) returns an attachment. Use the delivered image's pixel dimensions, not the native bounds. Relative coordinates are integer thousandths from 0 to 999. A window move, resize, replacement or interaction change invalidates previous positioning evidence.
+#### What the model sees
 
-- **Virtual Screen:** capture comes directly from the private compositor. Take a fresh screenshot of the selected window before coordinate input. A stale or missing frame requires a new observation, not a blind retry.
-- **Current Desktop visual:** `click` and `mouseMove` map a fresh output-local screenshot through the current layout. They fail before dispatch without a readable X11 root layout or Wayland output manager. `toggleMouse` operates at the current pointer position.
+Raw calls use the shared `{ method, params }` shape. Discovery rows contain route-qualified ids, display names, `identity`, and `isRunning`; `getApp` accepts only that id and returns an `appHandle`; window and element operations use the corresponding returned IDs. Program calls receive the shared `cua` object through `cua_run_code`: `await cua.getApp(id)`, then methods on the returned `App` and `Window` objects. Linux adds no `setInteraction` method, no mode option, and no Linux-specific tool or skill.
 
-### Portal authorization
+The provider does not advertise the shared `heldInputState` capability. Consequently shared 0.4 neither adds the optional held-input reminder nor exposes held-input status or release methods for Linux programs. Held keys and buttons are still owned by the native connection: send a matching up event promptly and never replay uncertain input. The native connection releases synthetic state it owns when that connection closes; do not rely on program failure or cancellation to release an explicit down. You can display observations with `inspect(...values)`.
 
-Explain which app, window or output is involved and why. The user alone selects, approves or cancels the picker. Never operate permission dialogs with CUA or scripts. Current Desktop AT-SPI uses a new window-only picker on each request. Visual capture opens a monitor-only session and reuses that output for the connection until failure, cancellation, revocation or disconnect.
+#### Token effect
 
-With `saveScreenCaptureAuthorization` enabled, the driver asks Portal to persist the monitor selection. Portal may require selection again or revoke it. Only the driver handles the opaque token at `$XDG_STATE_HOME/dsh-cua-linux/screencast-restore-token` (fallback `~/.local/state/dsh-cua-linux/screencast-restore-token`). Never read, print, edit or copy it. A private lock serializes token restoration and replacement across driver processes; waiting counts against the screenshot deadline, and an unavailable lock or state directory fails the capture. Cancellation or denial during restoration discards the stale token. Disabling the option attempts to remove the local token at helper startup, not the system-wide grant; removal can fail if storage is inaccessible or another process holds the lock. Window capture never uses it.
+Process returned accessibility trees and screenshots in memory. In a CUA program, call `inspect(...values)` with the text or images you need to display. Screenshot pixels are admitted to attachments by the shared executor and returned as image content; the native helper's base64 payload is not repeated in model text. Raw and program calls share the same provider observations and input policy.
 
-Cancellation returns `SCREENSHOT_CANCELLED`, denial `PERMISSION_DENIED` and missing backend support `UNSUPPORTED_OPERATION`. Do not reopen the picker automatically after an error or timeout. Wait for explicit permission after cancellation or denial.
+#### KV Cache effect
 
-## Keyboard and pointer input
+Inspected results append to model history. Retaining an `App`, `Window`, or returned observation in a program preserves the existing prompt prefix. A fresh accessibility read replaces the current snapshot, and visual locators can change as windows change; re-observe rather than reusing stale IDs or frames.
 
-Current Desktop system input requires the user to enable requests (off by default), any required session approval, a supported backend, OS access to `/dev/uinput` and **`useSystemInput: true` on every supported call**. Turning requests off blocks them even after approval. AT-SPI checks foreground ownership before opening the device and again before dispatch, not continuously. Visual input has no such guard.
+<a id="known-limitations-and-deferred-work"></a>
+## Known Limitations and Deferred Work
 
-`pressKey` and `sendKeyEvent` accept printable US-ASCII and named keys with modifiers. The shared `typeText` interface has no system-input flag, so it cannot type on the Current Desktop. On the Virtual Screen omit `useSystemInput`; its private seat accepts Unicode `typeText`. Release held keys and buttons with matching up events even after cancellation.
+- The provider supports only the logged-in Current Desktop. It never creates a private compositor, alternate desktop, virtual screen, or fallback session. `mode`, `virtualScreen`, and `preview` settings are not accepted.
+- AT-SPI depends on a reachable accessibility registry and a toolkit that exposes its tree. The driver does not enable AT-SPI by itself. Follow the shared inline guidance when the user authorizes diagnosis and setup; never treat a missing bus as permission to switch routes.
+- Current Desktop visual access is deliberately coarse. Locators depend on title or app-ID hints and are not verified process or window identity. One selected output is observed; the driver does not prove which application owns it. Full workspace, output-mapping, occlusion, and mediation guarantees remain future work tracked in the [Desktop support roadmap](../../docs/roadmap.md).
+- System input requires explicit per-call `useSystemInput: true`, a supported desktop backend, and operating-user access to `/dev/uinput`. Shared 0.4 allows requests by default and applies its approval policy; `simulateUserInput: true` is rejected. AT-SPI foreground verification is limited to complete X11 EWMH or advertised wlroots protocols; other compositors fail closed. Visual system input is global and may reach another focused application. Relative `moveBy` is also global best-effort: it requires no screenshot or layout, and its `systemPointerMoved` result does not prove that the pointer reached a particular position or window.
+- The provider does not opt into shared held-input state, so there is no held-input reminder or held-input status/release API. Explicit downs remain owned by the native connection until matching up events or connection disposal; do not assume program failure automatically releases them.
+- `typeText`, `paste`, `scroll`, `drag`, `selectText`, `show`, `window.show`, and `setInteraction` are not advertised. Use supported AT-SPI element actions or the explicit press and pointer primitives instead; never emulate a missing method through shell input.
+- Portal must provide a usable ScreenCast picker for screenshots. The driver does not silently substitute another capture backend. Restore-token persistence is optional and never guarantees that Portal will skip a prompt.
+- The repository's Nix packaging definitions still reference the former source layout and are not a verified installation path for this source tree. Offline unit, fixture, and controlled Host tests do not establish real desktop, Portal, or hardware input behavior.
 
-### Visual feedback
+<a id="dev-note"></a>
+### Dev Note
 
-With `indicator` enabled, a compatible Wayland layer-shell host can show a marker for Current Desktop visual pointer moves and a ripple for clicks. There is no verified app rectangle to outline. With `preview` also enabled, Virtual Screen visual clicks show a blue dot and ripple for about 900 ms in the host preview only, not in private screenshots. AT-SPI actions do not trigger that effect.
-
-`dispatched: true` means the action was sent, not that the app responded. Inspect fresh state before relying on the result. If an action may have been dispatched, do not replay it after an error, cancellation or timeout.
-
-## Model experience
-
-`agentPreset` defaults to `ptc`. A matching composed preset receives raw `cua`; other presets use the standalone `cua_run_code` tool. Setting `agentPreset: false` selects raw calls directly. With a skill registry, `offerSkill: true` registers `computer-use` and both Linux supplements until unload. With `offerSkill: false` the Linux procedures appear inline instead.
-
-In a program, inspect only the values needed for the next decision. For example, this lists candidates without selecting or launching one:
-
-```ts
-const caps = await cua.getCapabilities()
-inspect(caps)
-if (caps.sessionLocked === false) inspect(await cua.findApps('Calculator'))
-```
-
-Guidance and schemas contribute to the prompt prefix; changing them can invalidate prefix caching. Loading a skill adds its instructions. Retained objects stay in program memory; `inspect(...)` adds text or images to the conversation. Large trees and screenshots can increase token use.
+None.

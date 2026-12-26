@@ -6,9 +6,7 @@ export interface LinuxRuntimeConfig extends Pick<
   'axTimeoutMs' | 'maxResponseBytes' | 'screenshotTimeoutMs' | 'timeoutMs'
 > {
   indicator: boolean
-  preview: boolean
   saveScreenCaptureAuthorization: boolean
-  virtualScreen: { width: number; height: number }
 }
 
 /**
@@ -17,8 +15,6 @@ export interface LinuxRuntimeConfig extends Pick<
  * Rust driver; subsequent frames use the shared NativeClient protocol.
  */
 export function createLinuxChannelFactory(config: LinuxRuntimeConfig): CuaBackend['createChannel'] {
-  const { width, height } = config.virtualScreen
-  if (width * height > 40_000_000) throw new Error('virtualScreen cannot exceed 40 million pixels')
   return ({ subprocess }, native) => {
     const hello = JSON.stringify({
       type: 'hello',
@@ -28,9 +24,7 @@ export function createLinuxChannelFactory(config: LinuxRuntimeConfig): CuaBacken
         maxResponseBytes: native.maxResponseBytes,
         screenshotTimeoutMs: Math.min(native.screenshotTimeoutMs, native.timeoutMs),
         indicator: config.indicator,
-        preview: config.preview,
         saveScreenCaptureAuthorization: config.saveScreenCaptureAuthorization,
-        virtualScreen: { width, height },
       },
     })
     const child = subprocess.spawn({

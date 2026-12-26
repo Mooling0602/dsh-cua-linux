@@ -510,40 +510,4 @@ mod tests {
             [0, 0, 0, 0, 30, 128, 255, 255]
         );
     }
-    #[test]
-    #[ignore = "requires the private headless Sway session"]
-    fn paints_and_moves_on_headless_sway() {
-        let screen = crate::session::VirtualScreen::new(320, 240);
-        let session = crate::session::Session::start(&screen, &|| Ok(())).unwrap();
-        let mut overlay = Overlay::connect(&session.socket).unwrap();
-        let id = overlay.add_surface(100, 60, 10, 20).unwrap();
-        let red = [255u8, 0, 0, 255].repeat(100 * 60);
-        overlay
-            .paint(id, 100, 60, &premultiplied_bgra(&red))
-            .unwrap();
-        overlay.sync().unwrap();
-        let shot = || {
-            let png = crate::capture::output(
-                session.command("grim").arg("-"),
-                1 << 22,
-                Duration::from_secs(3),
-                &|| Ok(()),
-            )
-            .unwrap();
-            image::load_from_memory_with_format(&png, image::ImageFormat::Png)
-                .unwrap()
-                .to_rgba8()
-        };
-        let image = shot();
-        assert_eq!(image.get_pixel(50, 40).0[..3], [255, 0, 0]);
-        assert_eq!(image.get_pixel(5, 5).0[..3], [0, 0, 0]);
-        overlay.move_to(id, 100, 100).unwrap();
-        overlay.pump(Duration::from_millis(80));
-        let image = shot();
-        assert_eq!(image.get_pixel(150, 120).0[..3], [255, 0, 0]);
-        assert_eq!(image.get_pixel(50, 40).0[..3], [0, 0, 0]);
-        overlay.clear(id).unwrap();
-        overlay.sync().unwrap();
-        assert_eq!(shot().get_pixel(150, 120).0[..3], [0, 0, 0]);
-    }
 }

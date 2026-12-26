@@ -3,38 +3,53 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write src/cua-linux/README.md
 /:
-  en: 3268d8188fda2623
-  zh: 42f69821d73724fe
+  en: eeee72d52c0ad540
+  zh: 44b140f0c28a458b
 /mooling0602-dsh-cua-linux:
-  en: 883c3b3091d0a9e8
-  zh: bcbde3ceadf0aced
-/mooling0602-dsh-cua-linux/choose-an-interaction:
-  en: 8eda58a0be8fe470
-  zh: 5debd87e118df82a
-/mooling0602-dsh-cua-linux/configuration:
-  en: d94e4f77fd451416
-  zh: b9159968aeddff45
-/mooling0602-dsh-cua-linux/discovery-consent-and-launch:
-  en: 98fe6c3b6b0f6017
-  zh: 003202d4985d35cf
-/mooling0602-dsh-cua-linux/discovery-consent-and-launch/switching-interactions:
-  en: a813f083987fa261
-  zh: 7f013c0c0c1fb7c3
-/mooling0602-dsh-cua-linux/windows-and-accessible-actions:
-  en: fe2fe633b31ece53
-  zh: c5db28ad1b4dbe4d
-/mooling0602-dsh-cua-linux/screenshots-and-coordinates:
-  en: 914249f9a5d5456d
-  zh: f0ccaae0f47c196e
-/mooling0602-dsh-cua-linux/screenshots-and-coordinates/portal-authorization:
-  en: 1addb87f7f687eb5
-  zh: 5f2d603d4cc2ea64
-/mooling0602-dsh-cua-linux/keyboard-and-pointer-input:
-  en: d3121c8509a0eaaa
-  zh: 8aaf276f716d6c2a
-/mooling0602-dsh-cua-linux/keyboard-and-pointer-input/visual-feedback:
-  en: e80ab2c4c873c9a3
-  zh: ce0567cbc6931e05
+  en: ad8c3b6017b3f30d
+  zh: 969da2ca52c5a6f2
+/mooling0602-dsh-cua-linux/summary:
+  en: 1535309c9732dce0
+  zh: 803d3ebbd503d389
+/mooling0602-dsh-cua-linux/table-of-contents:
+  en: 8ee204b4021505b9
+  zh: 67040b79fcd9643b
+/mooling0602-dsh-cua-linux/setup-and-configuration:
+  en: 26b31b2bd7c8875d
+  zh: 797f470cf797521d
+/mooling0602-dsh-cua-linux/interface-semantics:
+  en: 13ff5154e3ed57cf
+  zh: b6a976028b104068
+/mooling0602-dsh-cua-linux/interface-semantics/application-discovery:
+  en: cb4ce1b2dba3e4d5
+  zh: 1b8ff1caac3318e7
+/mooling0602-dsh-cua-linux/interface-semantics/application-and-window-selection:
+  en: 32ecc7ff1aacac3e
+  zh: e3b9cd8c75ee12d5
+/mooling0602-dsh-cua-linux/interface-semantics/permission-and-system-input-controls:
+  en: 9503af3edab8fad8
+  zh: d63373178777da02
+/mooling0602-dsh-cua-linux/interaction-rules:
+  en: a9cf44aa2489e842
+  zh: c34b7b2f106ca5b5
 /mooling0602-dsh-cua-linux/model-experience:
-  en: fe30ab46d41d51ac
-  zh: c9357f1b619acb04
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/mooling0602-dsh-cua-linux/model-experience/native-application-operations:
+  en: ab7cba4a42334ab9
+  zh: f77cd9d84624b6c2
+/mooling0602-dsh-cua-linux/model-experience/native-application-operations/what-the-model-sees:
+  en: 660e6279de5dddbf
+  zh: 162a910dc9ab239b
+/mooling0602-dsh-cua-linux/model-experience/native-application-operations/token-effect:
+  en: 0cf1f29b76286d38
+  zh: 3850907a6d52cbdf
+/mooling0602-dsh-cua-linux/model-experience/native-application-operations/kv-cache-effect:
+  en: 00b4eb0fd0d9aec8
+  zh: 8136965c41afaa9e
+/mooling0602-dsh-cua-linux/known-limitations-and-deferred-work:
+  en: 3686ba44a6017648
+  zh: 35d4c186c81966f1
+/mooling0602-dsh-cua-linux/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

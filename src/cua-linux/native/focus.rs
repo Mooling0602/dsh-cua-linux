@@ -359,6 +359,40 @@ fn activate_locator(
     Ok(json!({"dispatched": true, "foregroundChanged": Value::Null}))
 }
 
+fn optional_window(params: &Value) -> Result<Option<&str>, Failure> {
+    match params.get("windowId") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if !id.is_empty() => Ok(Some(id)),
+        Some(_) => Err(("INVALID_ARGUMENT", "Invalid windowId")),
+    }
+}
+
+fn activation_row<'a>(
+    target: &'a TargetWindow,
+    window: Option<&str>,
+) -> Result<&'a Value, Failure> {
+    if let Some(id) = window {
+        return target.row(id);
+    }
+    target
+        .visible_rows()
+        .filter_map(|row| area(row).map(|area| (row, area)))
+        .max_by_key(|(_, area)| *area)
+        .map(|(row, _)| row)
+        .ok_or(MISSING)
+}
+
+fn visual_window_matches(
+    authorization: &str,
+    epoch: u64,
+    window: Option<&str>,
+) -> Result<(), Failure> {
+    if window.is_some_and(|id| id != crate::current_visual::window_id(authorization, epoch)) {
+        return Err(("WINDOW_NOT_FOUND", "Select the current display window"));
+    }
+    Ok(())
+}
+
 /// Bring an application's window to the foreground on the Current Desktop.
 /// Only a desktop backend that owns focus may authorize this operation, and
 /// success requires that backend to observe the selected window active.
@@ -378,8 +412,12 @@ pub fn activate(
     let bus = world.bus().cloned();
     let (_, app) = world.resolve(handle).ok_or(ACCESS)?;
     let display_name = app.name.clone();
+    let authorization = app.authorization.clone();
+    let epoch = app.epoch;
     let target = app.target.clone();
+    let requested = optional_window(params)?;
     if let Target::DesktopVisual { app_id, title } = &target {
+        visual_window_matches(&authorization, epoch, requested)?;
         return activate_locator(app_id, title, check);
     }
     let Target::Atspi {
@@ -391,31 +429,23 @@ pub fn activate(
     else {
         return Err(match target {
             Target::Pending { .. } => ACCESS,
-            Target::Visual { .. } => (
-                "UNSUPPORTED_OPERATION",
-                "Activation requires an accessibility window",
-            ),
             Target::DesktopVisual { .. } => unreachable!(),
             Target::Atspi { .. } => unreachable!(),
         });
     };
     let bus = bus.ok_or(LOST)?;
     let target = TargetWindow::read(&bus, &peer, &display_name, pid, &executable, check)?;
-    let row = target
-        .visible_rows()
-        .filter_map(|row| area(row).map(|area| (row, area)))
-        .max_by_key(|(_, area)| *area)
-        .map(|(row, _)| row)
-        .ok_or(MISSING)?;
+    let row = activation_row(&target, requested)?;
     let mut backend = desktop::open(check)?;
     let windows = backend.windows(check)?;
     if let Some(focused) = active(&windows)? {
-        if confirms(&target, &windows, focused, None)? {
-            return Ok(action(
-                false,
-                false,
-                row_for_active(&target, &windows, focused),
-            ));
+        if confirms(&target, &windows, focused, requested.map(|_| row))? {
+            let reported = if requested.is_some() {
+                Some(row)
+            } else {
+                row_for_active(&target, &windows, focused)
+            };
+            return Ok(action(false, false, reported));
         }
     }
     let chosen = activation_window(&target, &windows, row)?.clone();
@@ -630,5 +660,48 @@ mod tests {
             choose_locator(&[x], "", "Other").unwrap_err().0,
             "WINDOW_NOT_FOUND"
         );
+    }
+
+    #[test]
+    fn requested_window_selects_only_that_visible_row() {
+        let small = row("a", "Draft", 400, 300);
+        let large = row("b", "Preview", 800, 600);
+        let mut hidden = row("c", "Hidden", 1600, 1200);
+        hidden["isOnScreen"] = json!(false);
+        let target = target_with_rows(vec![small.clone(), large.clone(), hidden]);
+        assert_eq!(activation_row(&target, None), Ok(&large));
+        assert_eq!(activation_row(&target, Some("a")), Ok(&small));
+        assert_eq!(
+            activation_row(&target, Some("missing")).unwrap_err().0,
+            "WINDOW_NOT_FOUND"
+        );
+        assert_eq!(
+            activation_row(&target, Some("c")).unwrap_err().0,
+            "WINDOW_CHANGED"
+        );
+        assert_eq!(optional_window(&json!({})), Ok(None));
+        assert_eq!(optional_window(&json!({"windowId":null})), Ok(None));
+        assert_eq!(optional_window(&json!({"windowId":"a"})), Ok(Some("a")));
+        assert!(optional_window(&json!({"windowId":""})).is_err());
+        assert!(optional_window(&json!({"windowId":3})).is_err());
+    }
+
+    #[test]
+    fn visual_activation_binds_requested_id_to_the_current_grant_epoch() {
+        let id = crate::current_visual::window_id("grant-a", 2);
+        assert_eq!(visual_window_matches("grant-a", 2, None), Ok(()));
+        assert_eq!(visual_window_matches("grant-a", 2, Some(&id)), Ok(()));
+        for (auth, epoch, window) in [
+            ("grant-b", 2, id.as_str()),
+            ("grant-a", 3, id.as_str()),
+            ("grant-a", 2, "foreign"),
+        ] {
+            assert_eq!(
+                visual_window_matches(auth, epoch, Some(window))
+                    .unwrap_err()
+                    .0,
+                "WINDOW_NOT_FOUND"
+            );
+        }
     }
 }

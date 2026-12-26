@@ -10,8 +10,7 @@ import cases from './fixtures/offline.json' with { type: 'json' }
 const driver = resolve(process.argv[2])
 const defaults = {
   axTimeoutMs: 500, maxResponseBytes: 65536, screenshotTimeoutMs: 3000,
-  indicator: false, preview: false,
-  virtualScreen: { width: 1280, height: 720 },
+  indicator: false,
 }
 const hello = config => JSON.stringify({ type: 'hello', protocol: 1, config }) + '\n'
 async function check(options, requests, env = {}) {
@@ -51,15 +50,15 @@ async function check(options, requests, env = {}) {
 
 for (const input of ['', '{}\n', hello(defaults).replace('"protocol":1', '"protocol":2'),
   hello({ ...defaults, capture: 'off' }), hello(defaults) + hello(defaults),
-  hello({ ...defaults, virtualScreen: { width: 1280, height: 720, theme: false } })]) {
+  hello({ ...defaults, virtualScreen: { width: 1280, height: 720 } }),
+  hello({ ...defaults, preview: true })]) {
   const failed = spawnSync(driver, [], { input, env: {}, timeout: 5000 })
   assert.ifError(failed.error)
   assert.equal(failed.status, 1)
   assert.equal(failed.stdout.length, 0)
 }
 await check({}, cases)
-await check({ indicator: true, preview: true,
-  virtualScreen: { width: 960, height: 540 } }, cases)
+await check({ indicator: true }, cases)
 await check({ maxResponseBytes: 128 }, [['permissionStatus', {}, 'NATIVE_RESPONSE_LIMIT']])
 // Application entries are authorized against a live accessibility registry.
 if (!process.argv.includes('--pending')) {
@@ -76,17 +75,18 @@ async function pendingContract(home) {
   const marker = resolve(home, 'unexpected-launch')
   writeFileSync(resolve(dir, 'fixture-editor.desktop'), `[Desktop Entry]\nType=Application\nName=Fixture Editor\nExec="${process.execPath}" -e "require('fs').writeFileSync('${marker}', 'ran')" %U\n`)
   let handle
-  const getApp = (selector, mode = 'virtual', interaction = 'at-spi') =>
-    ({ selector: '@linux-cua:getApp:1:' + Buffer.from(JSON.stringify({ selector, mode, interaction })).toString('hex') })
   await check({ axTimeoutMs: 2000 }, [
     ['listApps', {}, rows => assert.deepEqual(rows, [])],
     ['findApps', { query: 'Fixture Editor', maxAppMatches: 2 }, rows => {
-      assert.equal(rows.length, 1)
-      assert.equal(rows[0].id, 'fixture-editor')
-      assert.equal(rows[0].isRunning, false)
-      assert.equal(rows[0].displayName, 'Fixture Editor')
+      assert.equal(rows.length, 2)
+      assert.deepEqual(rows.map(row => row.id).sort(), ['at-spi:fixture-editor', 'visual:fixture-editor'])
+      for (const row of rows) {
+        assert.equal(row.isRunning, false)
+        assert.equal(row.displayName, 'Fixture Editor')
+        assert.equal(row.identity, null)
+      }
     }],
-    ['getApp', getApp('fixture-editor'), app => {
+    ['getApp', { selector: 'at-spi:fixture-editor' }, app => {
       assert.equal(app.running, false)
       assert.match(app.authorization.id, /^[0-9a-f]{64}$/)
       assert.equal(app.authorization.persistable, false)
@@ -94,16 +94,18 @@ async function pendingContract(home) {
       assert.ok(app.appHandle)
       handle = app.appHandle
     }],
-    ['getApp', getApp('fixture-editor.desktop', 'virtual', 'visual'), app => assert.notEqual(app.appHandle, handle)],
     ['getApp', { selector: 'fixture-editor' }, 'INVALID_ARGUMENT'],
-    ['getApp', getApp('fixture-editor', 'current', 'at-spi'), app => {
+    ['getApp', { selector: '' }, 'INVALID_ARGUMENT'],
+    ['getApp', { selector: 'at-spi:' }, 'INVALID_ARGUMENT'],
+    ['getApp', { selector: 'guessing:fixture-editor' }, 'INVALID_ARGUMENT'],
+    ['getApp', { selector: 'at-spi:fixture-editor' }, app => {
       assert.equal(app.running, false)
       assert.ok(app.appHandle)
       assert.notEqual(app.appHandle, handle)
       assert.equal(app.authorization.persistable, false)
       assert.ok(app.applicationIcon?.startsWith('data:image/png;base64,'))
     }],
-    ['getApp', getApp('fixture-editor', 'current', 'visual'), app => {
+    ['getApp', { selector: 'visual:fixture-editor' }, app => {
       assert.equal(app.running, false)
       assert.ok(app.appHandle)
       assert.equal(app.authorization.persistable, false)

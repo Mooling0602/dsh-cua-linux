@@ -1,6 +1,6 @@
 [package]
 name = "dsh-cua-linux-driver"
-version = "0.3.0-rc.4"
+version = "0.4.0-alpha.1"
 edition = "2021"
 publish = false
 
@@ -18,10 +18,6 @@ path = "native/ui_main.rs"
 [[test]]
 name = "desktop_private"
 path = "../../tests/desktop_private.rs"
-
-[[test]]
-name = "ui_private"
-path = "../../tests/ui_private.rs"
 
 [[test]]
 name = "umbriel_ipc_private"
