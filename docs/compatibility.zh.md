@@ -23,7 +23,7 @@
 | 可访问性与应用发现 | 提供 AT-SPI（`at-spi2-core`）、DBus 以及标准 XDG 桌面条目/图标。Driver 使用已登录会话的 AT-SPI 注册表，本身不启用可访问性。通过共享技能或内联回退提供的提供方指导协助用户授权后的诊断。 |
 | 当前桌面截图 | 提供可给出 ScreenCast 窗口/显示器源的 Portal 后端、PipeWire、GStreamer 以及所需插件。保留会话总线、`XDG_RUNTIME_DIR`、显示与 Portal 环境。 |
 | 焦点与视觉发现 | 提供完整 EWMH X11 会话，或公开所需 wlroots foreign-toplevel 与 output-management 协议的 Wayland 合成器。不支持的会话失败关闭；不捆绑 GNOME Shell/KWin 适配器。 |
-| 指示器 | 可选的 Wayland layer-shell 宿主。绘制文字时提供 fontconfig 与支持 CJK 的字体；旧包装引用 Sarasa Gothic。指示器显示失败绝不会导致输入失败。 |
+| 指示器 | 可选的 Wayland layer-shell 指示器只绘制窗口边框、指针和点击波纹，不需要字体或字体查询工具。请勿捆绑字体或覆盖用户的字体设置。指示器显示失败绝不会导致输入失败。 |
 | 窗口动作与输入 | 通过编译后的 driver 链接 X11RB/evdev/zbus 与 Wayland 客户端库。输入要求操作用户对 `/dev/uinput` 的访问权限、显式逐调用 `useSystemInput: true` 以及 Host 的系统输入批准策略。共享 0.4 默认允许请求，除非另有配置，首次显式请求会询问许可。 |
 
 ## 集成检查清单

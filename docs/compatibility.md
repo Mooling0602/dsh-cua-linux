@@ -23,7 +23,7 @@ The [historical wrapper](../nix/cua-driver.nix) is a dependency inventory, not a
 | Accessibility and app discovery | Provide AT-SPI (`at-spi2-core`), DBus and standard XDG desktop entries/icons. The driver uses the logged-in session's AT-SPI registry and does not enable accessibility itself. Provider guidance loaded through the shared skill or inline fallback assists with user-authorized diagnosis. |
 | Current Desktop screenshots | Provide a Portal backend offering ScreenCast window/monitor sources, PipeWire, GStreamer and the needed plugins. Preserve session bus, `XDG_RUNTIME_DIR`, display and Portal environment. |
 | Focus and visual discovery | Provide either a complete X11 session with EWMH, or a Wayland compositor advertising the needed wlroots foreign-toplevel and output-management protocols. Unsupported sessions fail closed; no GNOME Shell/KWin adapter is bundled. |
-| Indicator | An optional Wayland layer-shell host. Supply fontconfig and a CJK-capable font when text is drawn; the old wrapper references Sarasa Gothic. Failure to show the indicator never fails input. |
+| Indicator | The optional Wayland layer-shell indicator draws only a window border, pointer and click ripple. It needs no fonts or font lookup tools. Do not bundle fonts or override the user's font settings. Failure to show the indicator never fails input. |
 | Window actions and input | Link X11RB/evdev/zbus and Wayland client libraries through the compiled driver. Input requires `/dev/uinput` access from the operating user, explicit per-call `useSystemInput: true` and the Host's system-input approval policy. Shared 0.4 allows requests by default and asks for approval on the first explicit request unless configured otherwise. |
 
 ## Integration checklist

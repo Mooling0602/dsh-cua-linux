@@ -45,5 +45,4 @@ wayland-scanner = "0.31"
 wayland-backend = "0.3"
 bitflags = "2"
 evdev = "0.13"
-fontdue = "0.9"
 x11rb = { version = "0.14", default-features = false }
