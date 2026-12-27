@@ -1,6 +1,6 @@
 {
   "name": "@mooling0602/dsh-cua-linux",
-  "version": "0.4.0-alpha.2",
+  "version": "0.4.0-rc.1",
   "private": true,
   "description": "Linux native provider for shared Computer Use application and window objects",
   "repository": {
@@ -14,7 +14,7 @@
     "linux"
   ],
   "engines": {
-    "dsh": "^0.4.0-alpha.2"
+    "dsh": "^0.4.0-rc.1"
   },
   "exports": {
     ".": {
@@ -39,16 +39,16 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-cua": "0.4.0-alpha.2",
-    "@deepseek-ai/schemastery": "~3.20.2-alpha.4"
+    "@deepseek-ai/dsh-cua": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.21.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.2-alpha.4",
-    "@deepseek-ai/dsh-agent": "0.4.0-alpha.2",
-    "@deepseek-ai/dsh-tools": "0.4.0-alpha.2",
-    "@deepseek-ai/dsh-subprocess": "0.4.0-alpha.2",
-    "@deepseek-ai/dsh-computer-use": "0.4.0-alpha.2",
-    "@deepseek-ai/dsh-system-prompt": "0.4.0-alpha.2",
-    "@deepseek-ai/dsh-user-questions": "0.4.0-alpha.2"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-subprocess": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-computer-use": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-user-questions": "0.4.0-rc.1"
   }
 }

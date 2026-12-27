@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Rust 单元测试 | JSONL/UTF-8 限制、带路由前缀选择器校验、世界与授权代数、过期/歧义身份、图像校验、输出几何、假设备输入取消、相对 uinput 移动、指定激活行、焦点/目标检查与指示器绘制 | 真实合成器行为、硬件响应或应用效果 |
 | [native-contract.mjs](../native-contract.mjs) | 真实辅助程序启动、严格 `hello`、请求 ID、限制、EOF 与错误；`--pending` 创建临时桌面条目，检查两个带路由前缀的空闲候选、待定选择与授权而不启动、图标以及无限定或未知选择器拒绝 | 真实应用同意或图形启动 |
-| [test.mjs](../test.mjs) | 装配包元数据与 `0.4.0-alpha.2` 依赖版本、共享配置默认值（`simulateUserInput`、批准、批准超时与 `progressiveDisclosure`）、完整八语言 locale 元数据与设置文案，以及默认/非法配置 | 设置页渲染 |
+| [test.mjs](../test.mjs) | 装配包元数据与 `0.4.0-rc.1` 依赖版本、与共享 CUA 一致的 Cordis 和 Schemastery 版本范围、共享配置默认值（`simulateUserInput`、批准、批准超时与 `progressiveDisclosure`）、完整八语言 locale 元数据与设置文案，以及默认/非法配置 | 设置页渲染 |
 | [seam.mjs](../seam.mjs) | 真实共享注册表、提供方初始化、含 Host 解析坐标与相对 `moveBy` 的官方指导组合、含随包行为规范的共享 `computer-use` 技能按需披露、`offerSkill: false` 的仅 API 模式、关闭 `progressiveDisclosure` 及无技能工具时的内联回退，以及释放和卸载 | 真实桌面权限 |
 | [native.mjs](../native.mjs) | 共享 `NativeClient` 用私有 hello 启动真实辅助程序，请求能力和状态后释放 | 通过打包 Host 解析 Linux 状态 |
 | [host.mjs](../host.mjs) | 真实 Host 后面的受控 Node 驱动对端，覆盖原始与程序路径的共享 schema 与程序对象、带路由选择、额外选项与无限定拒绝、同意/拒绝、自动启动、图标、过期快照、动作、附件、必需系统输入标志、拒绝不支持的 `typeText` 以及拒绝不被绕过；还覆盖 0.4 默认系统输入策略、归一化坐标到窗口坐标点的映射、原始/程序路径 `moveBy`、批准触发且携带所选 `windowId` 的 `activate`，以及每 Agent 默认按需披露通过共享 `computer-use` 技能提供 Linux 指导 | 原生启动、真实焦点、实际像素或输入派发 |
@@ -35,7 +35,7 @@ cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test de
 
 它比较能力与状态，在两个夹具窗口间切换前台，验证激活动作及视觉启动处理。无头合成器不是内核沙箱；这些测试绝不打开真实 `/dev/uinput` 或派发宿主输入。
 
-打包版 Host 变体需要通过 `DSH_CUA_TEST_PLUGIN` 指定绝对路径的已装配 `0.4.0-alpha.2` 插件目录。Nix 定义仍描述旧布局，不会自动装配。在目标桌面版中实际运行前，打包行为仍未验证。
+打包版 Host 变体需要通过 `DSH_CUA_TEST_PLUGIN` 指定绝对路径的已装配 `0.4.0-rc.1` 插件目录。Nix 定义仍描述旧布局，不会自动装配。在目标桌面版中实际运行前，打包行为仍未验证。
 
 ```sh
 DSH_CUA_TEST_PLUGIN=/absolute/plugin cargo test --manifest-path src/cua-linux/Cargo.toml --offline --locked --test desktop_private -- --ignored --nocapture

@@ -9,10 +9,13 @@ const dir = process.argv[2]
 const local = createRequire(join(dir, 'package.json'))
 const pkg = local('./package.json')
 const peer = '@deepseek-ai/dsh-cua'
-assert.equal(pkg.version, '0.4.0-alpha.2')
-assert.equal(pkg.engines?.dsh, '^0.4.0-alpha.2')
-assert.equal(pkg.dependencies[peer], '0.4.0-alpha.2')
-assert.equal(local(`${peer}/package.json`).version, pkg.dependencies[peer])
+const shared = local(`${peer}/package.json`)
+assert.equal(pkg.version, '0.4.0-rc.1')
+assert.equal(pkg.engines?.dsh, `^${pkg.version}`)
+assert.equal(pkg.dependencies[peer], pkg.version)
+assert.equal(shared.version, pkg.version)
+assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], shared.dependencies['@deepseek-ai/schemastery'])
+assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], shared.peerDependencies['@deepseek-ai/cordis'])
 for (const [name, version] of Object.entries(pkg.peerDependencies)) {
   if (name.startsWith('@deepseek-ai/dsh-')) {
     assert.equal(version, pkg.dependencies[peer], `${name}: Host version differs from the shared CUA dependency`)

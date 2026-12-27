@@ -431,7 +431,7 @@ try {
   assert.deepEqual(selectors, ['app-run', 'at-spi:app-run', 'visual:app-current-pending'])
   console.log('Program path: official shared binding, object facade and route-qualified selectors passed')
 
-  // Default alpha.2 disclosure: the per-agent prompt only directs the model to
+  // Default progressive disclosure: the per-agent prompt only directs the model to
   // the shared runtime skill, whose content combines shared API guidance, the
   // Linux platform guidance and the packaged behavioral rules.
   const disclosureAgent = await ctx.agents.create({ sessionId: 'cua-linux-host-disclosure' })

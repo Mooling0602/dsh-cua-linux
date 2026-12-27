@@ -144,7 +144,7 @@ try {
   await disabled.ctx.fiber.dispose()
 }
 
-// 0.4.0-alpha.2 progressive disclosure: with a model-visible shared skill tool,
+// Default progressive disclosure: with a model-visible shared skill tool,
 // the prompt points to the shared skill while its provider supplies the full
 // Linux API/platform guidance and optional packaged rules on demand.
 const progressive = await host({ agentPreset: false }, { skillTool: true })
