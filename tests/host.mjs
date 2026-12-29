@@ -127,6 +127,9 @@ let provider
 try {
   const { Context } = await load('cordis')
   ctx = new Context()
+  ctx.baseUrl = import.meta.url
+  await ctx.use((await load('cordis-plugin-loader')).default)
+  ctx.loader.builtins['tool-cua'] = await load('dsh-tool-cua')
   const testkit = await load('dsh-agent-loop-testkit')
   await testkit.mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await testkit.mountAgentLoopTestHarness(ctx)
@@ -148,7 +151,8 @@ try {
     screenshotTarget: { longEdge: 64, maxBytes: 65536 },
   })
   assert.equal(ctx.computerUse.providerName, 'dsh-cua')
-  const rawTool = ctx.tools.get('cua')
+  const agent = await ctx.agents.create({ sessionId: 'cua-linux-host' })
+  const rawTool = ctx.tools.get('cua', agent.agent)
   assert(rawTool, 'Missing raw cua tool')
   const schema = rawTool.parameters
   for (const method of ['getApp', 'launchApp']) {
@@ -179,7 +183,6 @@ try {
     return { answers: [{ id, selected: [choice] }] }
   })
 
-  const agent = await ctx.agents.create({ sessionId: 'cua-linux-host' })
   let sequence = 0
   const call = async (method, params = {}, expected) => {
     const batch = await ctx.tools.execute({
@@ -377,7 +380,7 @@ try {
   provider = undefined
   console.log('Host approval: default policy, implicit window activation and moveBy dispatch passed')
 
-  // Default program preset: shared CUA owns cua_run_code and the cua object.
+  // Without a preset, shared CUA defaults to cua_run_code and the cua object.
   provider = await ctx.plugin(plugin, {
     helperPath: helper,
     offerSkill: true,
@@ -388,7 +391,7 @@ try {
   })
   const programmed = await ctx.agents.create({ sessionId: 'cua-linux-program' })
   const programEntry = ctx.tools.get('cua_run_code', programmed.agent)
-  assert(programEntry, 'Default preset must expose cua_run_code')
+  assert(programEntry, 'An agent without a preset must receive cua_run_code by default')
   const code = [
     "const fail = message => { throw new Error(message) }",
     "if (typeof cua.getApp !== 'function') fail('cua global is not the official object')",
@@ -456,6 +459,50 @@ try {
     await disclosureAgent.dispose()
   }
   console.log('Progressive disclosure: per-agent prompt delegation and Linux skill content passed')
+
+  // Presets own the tool, prompt and skill together. A preset without tool-cua
+  // must not inherit the default program tool from an uncomposed Agent.
+  await ctx.use((await load('dsh-agent-preset-registry')).default, { default: 'program' })
+  const row = { name: 'cordis:tool-cua' }
+  const presets = [
+    ['raw', [{ ...row, config: { exposedTool: 'cua' } }], 'cua'],
+    ['program', [row], 'cua_run_code'],
+    ['omitted', [], undefined],
+    ['disabled', [{ ...row, disabled: true }], undefined],
+  ]
+  await ctx.use({
+    inject: ['agentPresets'],
+    async *apply(owner) {
+      for (const [id, plugins] of presets) yield await owner.agentPresets.register({ id, plugins })
+    },
+  })
+  for (const [id, , expected] of presets) {
+    const handle = await ctx.agents.create({
+      sessionId: `linux-preset-${id}`,
+      setup: async owner => { await ctx.agentPresets.mount(owner, id) },
+    })
+    try {
+      const scope = handle.agent
+      for (const name of ['cua', 'cua_run_code']) {
+        assert.equal(ctx.tools.get(name, scope)?.name, name === expected ? name : undefined, `${id}: ${name}`)
+      }
+      const { sections } = await ctx.systemPrompt.assemble({ scope })
+      const prompts = sections.filter(section => section.name === 'computer-use:dsh-cua')
+      const skill = await ctx.skills.get('computer-use', { scope })
+      if (expected) {
+        assert.equal(prompts.length, 1)
+        assert.ok(prompts[0].text.startsWith(`Use ${expected} `))
+        assert.match(skill.content, /Linux: this provider targets only the Current Desktop/)
+        assert.ok(skill.content.includes(`This is the ${expected === 'cua' ? 'raw cua operation' : 'cua_run_code program'} interface`))
+      } else {
+        assert.deepEqual(prompts, [])
+        assert.equal(skill, undefined)
+      }
+    } finally {
+      await handle.dispose()
+    }
+  }
+  console.log('Preset isolation: raw, program, omitted and disabled tool-cua rows passed')
 } finally {
   if (provider) await provider.dispose().catch(() => {})
   if (ctx) await ctx.fiber.dispose().catch(() => {})

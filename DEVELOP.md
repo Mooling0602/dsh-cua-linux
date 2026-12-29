@@ -6,7 +6,7 @@ This guide covers source builds, the request path and offline checks. Public beh
 
 ## Build from source
 
-Run commands from the repository root. The provider package is [src/cua-linux](src/cua-linux/). Use a complete stable Rust toolchain (including Cargo, rustfmt and Clippy), Node.js 24 and TypeScript 6.0.3. Development used Rust 1.100.1 and Node 24.24.0 with the `0.4.0-rc.2` shared packages; these are observed versions, not minimum versions.
+Run commands from the repository root. The provider package is [src/cua-linux](src/cua-linux/). Use a complete stable Rust toolchain (including Cargo, rustfmt and Clippy), Node.js 24 and TypeScript 6.0.3. Development used Rust 1.100.1 and Node 24.24.0 with the `0.4.1-alpha.1` shared packages; these are observed versions, not minimum versions.
 
 - Resolve the dependencies and Host peers declared in [package.json](src/cua-linux/package.json) from the package or an ancestor. Supply Node type declarations and a local TypeScript compiler. There is no root npm project.
 - Keep [Cargo.lock](src/cua-linux/Cargo.lock) adjacent to its manifest. Cache dependencies before offline work. With Nix, `nix run .#typescript --` provides the pinned compiler. The flake is not a working packaged Desktop build.
@@ -31,9 +31,9 @@ node tests/native-contract.mjs src/cua-linux/target/debug/dsh-cua-atspi --pendin
 npx --no-install tsc -p src/cua-linux/tsconfig.json --noEmit
 ```
 
-For Host checks, set the argument to an absolute, trusted [assembled package](docs/compatibility.md#package-contents) whose own and ancestor `node_modules` resolve the declared `0.4.0-rc.2` dependencies, including a matching `@deepseek-ai/dsh-cua`. Rebuild it after changing TypeScript or native source. Do not pass a checkout or bare executable.
+For Host checks, set the argument to an absolute, trusted [assembled package](docs/compatibility.md#package-contents) whose own and ancestor `node_modules` resolve the declared `0.4.1-alpha.1` dependencies, including a matching `@deepseek-ai/dsh-cua`. Rebuild it after changing TypeScript or native source. Do not pass a checkout or bare executable.
 
-The seam and Host checks also mount the matching Host `@deepseek-ai/dsh-skill` and `@deepseek-ai/dsh-tool-skill` packages to exercise progressive disclosure; neither is a provider peer dependency.
+The seam and Host checks also mount the matching Host `@deepseek-ai/dsh-skill` and `@deepseek-ai/dsh-tool-skill` packages to exercise progressive disclosure; the Host check also uses `@deepseek-ai/cordis-plugin-loader`, `@deepseek-ai/dsh-agent-preset-registry` and `@deepseek-ai/dsh-tool-cua` to test preset isolation. These are not Linux provider peer dependencies.
 
 ```sh
 node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"

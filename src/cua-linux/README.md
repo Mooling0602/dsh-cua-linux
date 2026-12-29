@@ -22,9 +22,20 @@ This package installs the Linux Computer Use provider through the shared `@deeps
 <a id="setup"></a>
 ## Setup and configuration
 
-The provider targets only DSH `0.4.0-rc.2` on Linux x86_64 or aarch64 and declares `engines.dsh: ^0.4.0-rc.2`. It keeps no compatibility layer for older DSH releases. Keep the package directory and its declared peer dependencies available to the Host. Source lives under [src](src/), native code under [native](native/), and the TypeScript build emits `lib/index.js` with declarations under `lib/types/`. Run `npx --no-install tsc -p src/cua-linux/tsconfig.json` from the repository root after resolving the declared dependencies; the Rust helper is built with `cargo build --manifest-path src/cua-linux/Cargo.toml --locked`.
+The provider targets only DSH `0.4.1-alpha.1` on Linux x86_64 or aarch64 and declares `engines.dsh: ^0.4.1-alpha.1`. It keeps no compatibility layer for older DSH releases. Keep the package directory and its declared peer dependencies available to the Host. Source lives under [src](src/), native code under [native](native/), and the TypeScript build emits `lib/index.js` with declarations under `lib/types/`. Run `npx --no-install tsc -p src/cua-linux/tsconfig.json` from the repository root after resolving the declared dependencies; the Rust helper is built with `cargo build --manifest-path src/cua-linux/Cargo.toml --locked`.
 
 The package does not ship a built helper in this source tree. Install `bin/dsh-cua-atspi` beside `lib/`; the default helper path is the sibling `bin/dsh-cua-atspi` executable. The optional indicator helper `bin/dsh-cua-ui` is looked up beside it. Set `helperPath` to the absolute path of another trusted helper if needed. The Nix driver and provider definitions still describe the former source layout and are not a working installation recipe; see [Packaging and compatibility](../../docs/compatibility.md).
+
+Enable Computer Use on the Host and check the Agent preset. The built-in `ptc` preset exposes `cua` for `tools.cua` inside `run_code`; `standard` and `cua-mcp` expose `cua_run_code`. Minimal and Chat omit Computer Use by default. For custom presets or saved plugin lists, add this row to the preset's `config.plugins`, not to the Linux provider:
+
+```yaml
+- id: tool-cua
+  name: '@deepseek-ai/dsh-tool-cua'
+  config:
+    exposedTool: cua_run_code
+```
+
+Choose `exposedTool: cua` for raw calls. Omitting the row or setting `disabled: true` alongside `name` removes both tools, the guidance and the shared skill for that preset. Agents without a preset receive `cua_run_code` by default.
 
 Configure the provider through its `cua-linux` entry. All fields are optional:
 
@@ -42,7 +53,7 @@ Configure the provider through its `cua-linux` entry. All fields are optional:
 | `saveScreenCaptureAuthorization` | `false` | Allows the driver to keep Portal's opaque monitor restore token in private local state for later visual captures. It does not bypass a picker or authorize input. |
 | `screenshotTimeoutMs` | `30000` | Deadline for one capture, including the user's time in a picker; capped by `timeoutMs` when the channel is created. |
 | `helperPath` | package `bin/dsh-cua-atspi` | Absolute path to the native helper executable. Relative paths are rejected. |
-| `agentPreset` | `ptc` | Shared CUA preset selection. With the default, the raw `cua` tool is available to the selected preset and programs use `cua_run_code`. |
+| `agentPreset` | `ptc` | A string enables the program runtime; it no longer selects a preset. `false` restricts enabled presets and agents without a preset to raw `cua`. |
 | `offerSkill` | `true` | Includes the shared package's behavioral rules in the shared `computer-use` skill. Under on-demand disclosure, `false` still exposes an API-only, model-invocable and not user-invocable skill carrying Linux guidance. No Linux-specific skill is registered. |
 | `progressiveDisclosure` | `true` | Uses shared on-demand guidance: with a mounted skill registry and model-visible `skill` tool, the system prompt only points to the shared `computer-use` skill, whose content carries the full API and Linux guidance (plus the packaged behavioral rules when `offerSkill` is `true`). Setting it to `false`, or making the skill unavailable in scope, restores full inline guidance. |
 | `maxElements` / `maxDepth` | `2000` / `25` | Default accessibility traversal limits for one read; the shared request can raise or lower them per call. |

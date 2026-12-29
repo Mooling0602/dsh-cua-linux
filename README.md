@@ -8,7 +8,7 @@ English | [简体中文](README.zh.md)
 
 Use a Desktop build that includes this backend. This repository is not a standalone plugin for the official Desktop app. The current Nix driver and provider build definitions still reference the former source layout, so this repository does not yet provide an installation command for the current source tree. See [Packaging and compatibility](docs/compatibility.md) for integration requirements.
 
-1. In Desktop, open **Plugins → Built-in plugin settings** and enable **Computer use**.
+1. In Desktop, open **Plugins → Built-in plugin settings** and enable **Computer use**. Choose a preset that includes [the Computer Use tool](src/cua-linux/README.md#setup), such as Standard or PTC. Minimal and Chat omit it by default.
 2. Name the application, the stopping point and any preferred route. For a read-only first task, try: “Look at the text editor already open on my Current Desktop through an `at-spi:` application. Tell me the document title without changing anything.”
 3. Review the application before approving access. If a screen picker appears, choose what to share yourself. Approve system-input requests only when the task needs your mouse or keyboard: it can move your pointer or send keys to the focused window. DSH 0.4 permits these requests by default, and under the default settings the first explicit request asks for your approval. AT-SPI is preferred for dependable element actions; Current Desktop visual access is deliberately best-effort.
 

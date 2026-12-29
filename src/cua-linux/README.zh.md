@@ -22,9 +22,20 @@ kind: "package-reference"
 <a id="setup"></a>
 ## 运行条件与配置
 
-提供方仅面向 Linux x86_64 或 aarch64 上的 DSH `0.4.0-rc.2`，并声明 `engines.dsh: ^0.4.0-rc.2`。它不保留面向更早 DSH 版本的兼容层。保持包目录及其声明的 peer 依赖对 Host 可用。源码位于 [src](src/)，原生代码位于 [native](native/)，TypeScript 构建输出 `lib/index.js`，类型声明位于 `lib/types/`。解析声明的依赖后，在仓库根目录运行 `npx --no-install tsc -p src/cua-linux/tsconfig.json`；Rust helper 使用 `cargo build --manifest-path src/cua-linux/Cargo.toml --locked` 构建。
+提供方仅面向 Linux x86_64 或 aarch64 上的 DSH `0.4.1-alpha.1`，并声明 `engines.dsh: ^0.4.1-alpha.1`。它不保留面向更早 DSH 版本的兼容层。保持包目录及其声明的 peer 依赖对 Host 可用。源码位于 [src](src/)，原生代码位于 [native](native/)，TypeScript 构建输出 `lib/index.js`，类型声明位于 `lib/types/`。解析声明的依赖后，在仓库根目录运行 `npx --no-install tsc -p src/cua-linux/tsconfig.json`；Rust helper 使用 `cargo build --manifest-path src/cua-linux/Cargo.toml --locked` 构建。
 
 此源码树不随包附带已构建的 helper。请将 `bin/dsh-cua-atspi` 安装在 `lib/` 旁；默认 helper 路径是同级 `bin/dsh-cua-atspi` 可执行文件。可选的指示器 helper `bin/dsh-cua-ui` 也会在其旁边查找。如需使用另一个受信任的 helper，可将 `helperPath` 设为它的绝对路径。Nix driver 与 provider 定义仍描述旧的源码布局，不是当前可用的安装步骤；参见[打包与兼容性](../../docs/compatibility.zh.md)。
+
+在 Host 启用 Computer Use 后，还要检查智能体预设。内置 `ptc` 预设暴露 `cua`，供 `run_code` 内的 `tools.cua` 使用；`standard` 和 `cua-mcp` 暴露 `cua_run_code`。极简和聊天模式默认不提供电脑操作。自定义预设或已保存的插件列表需要将以下条目添加到预设的 `config.plugins`，而不是 Linux 提供方的配置中：
+
+```yaml
+- id: tool-cua
+  name: '@deepseek-ai/dsh-tool-cua'
+  config:
+    exposedTool: cua_run_code
+```
+
+原始调用使用 `exposedTool: cua`。省略该条目或在与 `name` 同级的位置设置 `disabled: true`，即可从该预设撤回两种工具、操作指引和共享技能。没有预设的智能体默认使用 `cua_run_code`。
 
 通过 `cua-linux` 条目配置提供方。所有字段都是可选的：
 
@@ -42,7 +53,7 @@ kind: "package-reference"
 | `saveScreenCaptureAuthorization` | `false` | 允许 driver 在私有本地状态中保存 Portal 的不透明显示器恢复令牌，供后续视觉捕获复用。它不会绕过选择器，也不会授权输入。 |
 | `screenshotTimeoutMs` | `30000` | 单次捕获的截止时间，包含用户在 Portal 选择器中花费的时间；创建通道时受 `timeoutMs` 上限约束。 |
 | `helperPath` | 包内 `bin/dsh-cua-atspi` | 原生 helper 可执行文件的绝对路径。相对路径会被拒绝。 |
-| `agentPreset` | `ptc` | 共享 CUA 预设选择。使用默认值时，所选预设可使用原始 `cua` 工具，程序使用 `cua_run_code`。 |
+| `agentPreset` | `ptc` | 字符串值启用程序运行时，不再选择预设。设为 `false` 时，已启用电脑操作的预设和无预设的智能体只能使用原始 `cua`。 |
 | `offerSkill` | `true` | 是否在共享 `computer-use` 技能中包含共享包的行为规范。按需披露启用时，设为 `false` 仍提供仅含 API 与 Linux 指导、可被模型调用但不可由用户调用的技能。不注册任何 Linux 专属技能。 |
 | `progressiveDisclosure` | `true` | 使用共享的按需指导：技能注册表已挂载且模型可见 `skill` 工具时，系统提示词只指向共享 `computer-use` 技能，技能内容包含完整 API 与 Linux 指导（`offerSkill` 为 `true` 时还包含随包行为规范）。设为 `false` 或当前作用域无法提供该技能时，恢复完整内联指导。 |
 | `maxElements` / `maxDepth` | `2000` / `25` | 单次读取的默认可访问性遍历限制；共享请求可按调用提高或降低限制。 |

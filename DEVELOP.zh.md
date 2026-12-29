@@ -6,7 +6,7 @@
 
 ## 从源码构建
 
-在仓库根目录运行命令。提供方包位于 [src/cua-linux](src/cua-linux/)。需要完整的稳定版 Rust 工具链（包括 Cargo、rustfmt 和 Clippy）、Node.js 24 与 TypeScript 6.0.3。开发使用 Rust 1.100.1 和 Node 24.24.0，以及 `0.4.0-rc.2` 共享包；这些是观察到的版本，不是最低版本要求。
+在仓库根目录运行命令。提供方包位于 [src/cua-linux](src/cua-linux/)。需要完整的稳定版 Rust 工具链（包括 Cargo、rustfmt 和 Clippy）、Node.js 24 与 TypeScript 6.0.3。开发使用 Rust 1.100.1 和 Node 24.24.0，以及 `0.4.1-alpha.1` 共享包；这些是观察到的版本，不是最低版本要求。
 
 - 从该包或祖先目录解析 [package.json](src/cua-linux/package.json) 中声明的依赖和 Host peer。提供 Node 类型声明和本地 TypeScript 编译器。仓库没有根 npm 工程。
 - 将 [Cargo.lock](src/cua-linux/Cargo.lock) 保持在 manifest 旁边。离线工作前缓存依赖。使用 Nix 时，`nix run .#typescript --` 提供固定版本的编译器。该 flake 不是可工作的 Desktop 打包构建。
@@ -31,9 +31,9 @@ node tests/native-contract.mjs src/cua-linux/target/debug/dsh-cua-atspi --pendin
 npx --no-install tsc -p src/cua-linux/tsconfig.json --noEmit
 ```
 
-Host 检查的参数须为绝对路径且受信任的[已装配包](docs/compatibility.zh.md#package-contents)，其自身或祖先 `node_modules` 能解析声明的 `0.4.0-rc.2` 依赖，包括匹配的 `@deepseek-ai/dsh-cua`。修改 TypeScript 或原生源码后要重新构建它。不要传入源码检出目录或裸可执行文件。
+Host 检查的参数须为绝对路径且受信任的[已装配包](docs/compatibility.zh.md#package-contents)，其自身或祖先 `node_modules` 能解析声明的 `0.4.1-alpha.1` 依赖，包括匹配的 `@deepseek-ai/dsh-cua`。修改 TypeScript 或原生源码后要重新构建它。不要传入源码检出目录或裸可执行文件。
 
-Seam 与 Host 检查还会挂载匹配版本的 Host 包 `@deepseek-ai/dsh-skill` 和 `@deepseek-ai/dsh-tool-skill` 以验证按需披露；二者都不是提供方的 peer 依赖。
+Seam 与 Host 检查还会挂载匹配版本的 Host 包 `@deepseek-ai/dsh-skill` 和 `@deepseek-ai/dsh-tool-skill` 以验证按需披露；Host 检查还使用 `@deepseek-ai/cordis-plugin-loader`、`@deepseek-ai/dsh-agent-preset-registry` 和 `@deepseek-ai/dsh-tool-cua` 验证预设隔离。这些包都不是 Linux 提供方的 peer 依赖。
 
 ```sh
 node --expose-internals tests/test.mjs "${PLUGIN_DIR:?}"
