@@ -22,7 +22,7 @@ kind: "package-reference"
 <a id="setup"></a>
 ## 运行条件与配置
 
-提供方仅面向 Linux x86_64 或 aarch64 上的 DSH `0.4.0-rc.1`，并声明 `engines.dsh: ^0.4.0-rc.1`。它不保留面向更早 DSH 版本的兼容层。保持包目录及其声明的 peer 依赖对 Host 可用。源码位于 [src](src/)，原生代码位于 [native](native/)，TypeScript 构建输出 `lib/index.js`，类型声明位于 `lib/types/`。解析声明的依赖后，在仓库根目录运行 `npx --no-install tsc -p src/cua-linux/tsconfig.json`；Rust helper 使用 `cargo build --manifest-path src/cua-linux/Cargo.toml --locked` 构建。
+提供方仅面向 Linux x86_64 或 aarch64 上的 DSH `0.4.0-rc.2`，并声明 `engines.dsh: ^0.4.0-rc.2`。它不保留面向更早 DSH 版本的兼容层。保持包目录及其声明的 peer 依赖对 Host 可用。源码位于 [src](src/)，原生代码位于 [native](native/)，TypeScript 构建输出 `lib/index.js`，类型声明位于 `lib/types/`。解析声明的依赖后，在仓库根目录运行 `npx --no-install tsc -p src/cua-linux/tsconfig.json`；Rust helper 使用 `cargo build --manifest-path src/cua-linux/Cargo.toml --locked` 构建。
 
 此源码树不随包附带已构建的 helper。请将 `bin/dsh-cua-atspi` 安装在 `lib/` 旁；默认 helper 路径是同级 `bin/dsh-cua-atspi` 可执行文件。可选的指示器 helper `bin/dsh-cua-ui` 也会在其旁边查找。如需使用另一个受信任的 helper，可将 `helperPath` 设为它的绝对路径。Nix driver 与 provider 定义仍描述旧的源码布局，不是当前可用的安装步骤；参见[打包与兼容性](../../docs/compatibility.zh.md)。
 

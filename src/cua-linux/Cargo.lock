@@ -298,7 +298,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "dsh-cua-linux-driver"
-version = "0.4.0-rc.1"
+version = "0.4.0-rc.2"
 dependencies = [
  "base64",
  "bitflags",

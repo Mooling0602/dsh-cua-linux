@@ -10,7 +10,7 @@ const local = createRequire(join(dir, 'package.json'))
 const pkg = local('./package.json')
 const peer = '@deepseek-ai/dsh-cua'
 const shared = local(`${peer}/package.json`)
-assert.equal(pkg.version, '0.4.0-rc.1')
+assert.equal(pkg.version, '0.4.0-rc.2')
 assert.equal(pkg.engines?.dsh, `^${pkg.version}`)
 assert.equal(pkg.dependencies[peer], pkg.version)
 assert.equal(shared.version, pkg.version)
