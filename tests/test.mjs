@@ -43,8 +43,8 @@ assert.equal(defaults.screenshotTimeoutMs, 30_000)
 assert.equal(plugin.Config({ screenshotTimeoutMs: 7500 }).screenshotTimeoutMs, 7500)
 assert.equal(defaults.indicator, true)
 assert(!('preview' in plugin.Config.dict))
-assert.equal(defaults.saveScreenCaptureAuthorization, false)
-assert.equal(plugin.Config({ saveScreenCaptureAuthorization: true }).saveScreenCaptureAuthorization, true)
+assert.equal(defaults.saveScreenCaptureAuthorization.get(), false)
+assert.equal(plugin.Config({ saveScreenCaptureAuthorization: true }).saveScreenCaptureAuthorization.get(), true)
 assert(!('virtualScreen' in plugin.Config.dict))
 for (const bad of [{ screenshotTimeoutMs: 0 }, { indicator: 'off' },
   { saveScreenCaptureAuthorization: 'yes' }, { simulateUserInput: 'yes' }, { progressiveDisclosure: 'yes' }]) {
@@ -144,7 +144,7 @@ const replies = []
 try {
   const { indicator, saveScreenCaptureAuthorization, axTimeoutMs, maxResponseBytes, screenshotTimeoutMs } = defaults
   check.stdin.write(JSON.stringify({ type: 'hello', protocol: 1, config: {
-    indicator, saveScreenCaptureAuthorization, axTimeoutMs, maxResponseBytes, screenshotTimeoutMs,
+    indicator, saveScreenCaptureAuthorization: saveScreenCaptureAuthorization.get(), axTimeoutMs, maxResponseBytes, screenshotTimeoutMs,
   } }) + '\n')
   for (const [method, params] of input) {
     check.stdin.write(JSON.stringify({ id: method, method, params }) + '\n')
@@ -154,7 +154,10 @@ try {
   }
 } finally { check.stdin.end() }
 const [status, caps, invalid, screenshot, point, key] = replies
-assert.deepEqual(status.result, { platform: 'linux', helper: { name: 'AT-SPI' }, accessibility: false, screenRecording: false, systemInput: false })
+assert.deepEqual(status.result, {
+  platform: 'linux', helper: { name: 'AT-SPI' }, accessibility: false, screenRecording: false,
+  monitorCapture: false, windowCapture: false, systemInput: false,
+})
 assert.equal(caps.result.permissions.accessibility, false)
 assert.equal(caps.result.permissions.systemInput, undefined)
 assert.equal(invalid.error.code, 'APP_ACCESS_REQUIRED')

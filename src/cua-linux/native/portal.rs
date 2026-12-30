@@ -235,9 +235,38 @@ fn portal_error(error: zbus::Error) -> Failure {
     }
 }
 
+/// Supported capture routes, not grants. Both bits come from one Portal reply.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CaptureSources {
+    pub monitor: bool,
+    pub window: bool,
+}
+
+impl CaptureSources {
+    fn probe(gstreamer: bool, read_mask: impl FnOnce() -> Result<u32, Failure>) -> Self {
+        if !gstreamer {
+            return Self::default();
+        }
+        let mask = read_mask().unwrap_or_default();
+        Self {
+            monitor: mask & MONITOR != 0,
+            window: mask & WINDOW != 0,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.monitor || self.window
+    }
+}
+
+pub fn capture_sources() -> CaptureSources {
+    CaptureSources::probe(crate::apps::executable("gst-launch-1.0").is_some(), || {
+        Portal::connect().map(|(_, mask)| mask)
+    })
+}
+
 pub fn available() -> bool {
-    crate::apps::executable("gst-launch-1.0").is_some()
-        && (Portal::new(MONITOR).is_ok() || Portal::new(WINDOW).is_ok())
+    capture_sources().any()
 }
 
 fn stream(mut streams: Streams, size: (i32, i32)) -> Result<u32, Failure> {
@@ -281,6 +310,14 @@ impl Drop for Portal {
 }
 impl Portal {
     fn new(required: u32) -> Result<Self, Failure> {
+        let (portal, mask) = Self::connect()?;
+        if mask & required == 0 {
+            return Err(UNAVAILABLE);
+        }
+        Ok(portal)
+    }
+
+    fn connect() -> Result<(Self, u32), Failure> {
         let address = env::var("DBUS_SESSION_BUS_ADDRESS").map_err(|_| UNAVAILABLE)?;
         let bus = crate::atspi::open(&address).map_err(|_| UNAVAILABLE)?;
         // Probe without opening a picker. Pin the responder, not a replacement owner.
@@ -294,9 +331,7 @@ impl Portal {
             )
             .map_err(portal_error)?;
         let sources: OwnedValue = reply.body().deserialize().map_err(|_| FAILED)?;
-        if u32::try_from(sources).map_err(|_| FAILED)? & required == 0 {
-            return Err(UNAVAILABLE);
-        }
+        let mask = u32::try_from(sources).map_err(|_| FAILED)?;
         let owner = reply.header().sender().ok_or(FAILED)?.to_string();
         let sender = bus
             .unique_name()
@@ -304,7 +339,7 @@ impl Portal {
             .as_str()
             .trim_start_matches(':')
             .replace('.', "_");
-        Ok(Self { bus, owner, sender })
+        Ok((Self { bus, owner, sender }, mask))
     }
 
     // Abort an outstanding picker without waiting for another round trip after
@@ -686,6 +721,25 @@ fn output_stream(streams: Streams) -> Result<(u32, OutputInfo), Failure> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn capture_sources_require_gstreamer_and_the_matching_portal_bit() {
+        for (mask, monitor, window) in [
+            (0, false, false),
+            (1, true, false),
+            (2, false, true),
+            (3, true, true),
+            (4, false, false), // Virtual sources do not enable either route.
+            (5, true, false),
+        ] {
+            let sources = CaptureSources::probe(true, || Ok(mask));
+            assert_eq!(sources, CaptureSources { monitor, window }, "mask {mask}");
+            assert_eq!(sources.any(), monitor || window);
+        }
+        let none = CaptureSources::default();
+        assert_eq!(CaptureSources::probe(true, || Err(UNAVAILABLE)), none);
+        assert_eq!(CaptureSources::probe(false, || unreachable!()), none);
+    }
 
     fn temporary_dir() -> PathBuf {
         std::env::temp_dir().join(format!("dsh-cua-portal-test-{}", nonce().unwrap()))

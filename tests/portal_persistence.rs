@@ -1,5 +1,10 @@
-//! ScreenCast rotation on a private bus with synthetic tokens and no desktop.
-use dsh_cua_linux_driver::portal::OutputSession;
+//! ScreenCast sources, rotation and opt-out on a private bus with no desktop.
+use dsh_cua_linux_driver::{
+    current_visual::{route, Display, Registry},
+    portal::{capture_sources, CaptureSources, OutputSession},
+    world::Target,
+};
+use serde_json::json;
 use std::{
     collections::HashMap,
     env, fs,
@@ -34,7 +39,7 @@ impl Drop for Fixture {
 
 #[test]
 #[ignore = "requires dbus-daemon; starts an isolated bus only"]
-fn rotates_tokens_even_when_stream_validation_fails() {
+fn probes_sources_rotates_tokens_and_honors_opt_out_before_first_capture() {
     let root = env::temp_dir().join(format!(
         "dsh-portal-persistence-{}-{}",
         std::process::id(),
@@ -68,8 +73,9 @@ fn rotates_tokens_even_when_stream_validation_fails() {
     service
         .request_name("org.freedesktop.portal.Desktop")
         .unwrap();
+    let mut calls = MessageIterator::from(&service);
     let worker = thread::spawn(move || {
-        let mut calls = MessageIterator::from(&service);
+        let mut masks = [0u32, 1, 2, 3].into_iter();
         let mut starts = 0usize;
         for call in &mut calls {
             let call = call.unwrap();
@@ -79,7 +85,8 @@ fn rotates_tokens_even_when_stream_validation_fails() {
             }
             let method = header.member().unwrap().as_str();
             if method == "Get" {
-                service.reply(&header, &Value::from(1u32)).unwrap();
+                let mask = masks.next().unwrap_or(1);
+                service.reply(&header, &Value::from(mask)).unwrap();
                 continue;
             }
             let sender = header.sender().unwrap().as_str();
@@ -98,26 +105,30 @@ fn rotates_tokens_even_when_stream_validation_fails() {
                 }
                 "SelectSources" => {
                     let (_, options): (OwnedObjectPath, Props) = call.body().deserialize().unwrap();
-                    assert_eq!(u32::try_from(&options["persist_mode"]).unwrap(), 2);
+                    if starts == 3 {
+                        assert!(!options.contains_key("persist_mode"));
+                    } else {
+                        assert_eq!(u32::try_from(&options["persist_mode"]).unwrap(), 2);
+                    }
                     assert_eq!(u32::try_from(&options["types"]).unwrap(), 1);
                     let token = options
                         .get("restore_token")
                         .map(|v| <&str>::try_from(v).unwrap());
                     assert_eq!(
                         token,
-                        [None, Some("test-first"), Some("test-second")][starts]
+                        [None, Some("test-first"), Some("test-second"), None][starts]
                     );
                     options
                 }
                 "Start" => {
                     let (_, _, options): (OwnedObjectPath, String, Props) =
                         call.body().deserialize().unwrap();
-                    let token = ["test-first", "test-second", "test-third"][starts];
+                    let token = ["test-first", "test-second", "test-third", "ignored"][starts];
                     data.insert(
                         "restore_token".into(),
                         Value::from(token).try_into().unwrap(),
                     );
-                    if starts > 0 {
+                    if matches!(starts, 1 | 2) {
                         let properties = HashMap::from([
                             ("source_type", Value::from(1u32)),
                             ("position", Value::from((0i32, 0i32))),
@@ -147,15 +158,62 @@ fn rotates_tokens_even_when_stream_validation_fails() {
                     &(0u32, data),
                 )
                 .unwrap();
-            if starts == 3 {
+            if starts == 4 {
                 return;
             }
         }
         panic!("private portal disconnected before completing the test");
     });
+    for (monitor, window) in [(false, false), (true, false), (false, true), (true, true)] {
+        assert_eq!(capture_sources(), CaptureSources { monitor, window });
+    }
     let check = || Ok(());
     assert!(OutputSession::open(true, &check).is_err());
     drop(OutputSession::open(true, &check).unwrap());
     drop(OutputSession::open(true, &check).unwrap());
+    // A connection created while saving was enabled has not yet opened a stream.
+    // Turn saving off before its first screenshot. Omit streams in the mock Start
+    // response to stop before PipeWire and verify even an unsolicited token is ignored.
+    let marker = fixture.root.join("dsh-cua-linux/screencast-restore-token");
+    let mut display = Display::new(true);
+    assert!(marker.exists());
+    display.set_persistence(false);
+    assert!(!marker.exists());
+    let mut worlds = Registry::default();
+    let handle = worlds
+        .current
+        .select(
+            Target::DesktopVisual {
+                app_id: "editor".into(),
+                title: "Draft".into(),
+            },
+            "Draft".into(),
+            "fixture",
+        )
+        .unwrap();
+    let mut params = json!({"appHandle":handle});
+    let windows = route(
+        &mut worlds,
+        &mut display,
+        "listWindows",
+        &params,
+        4096,
+        &check,
+    )
+    .unwrap()
+    .unwrap();
+    params["windowId"] = windows[0]["windowId"].clone();
+    let error = route(
+        &mut worlds,
+        &mut display,
+        "screenshot",
+        &params,
+        4096,
+        &check,
+    )
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error.0, "SCREENSHOT_FAILED");
+    assert!(!marker.exists());
     worker.join().unwrap();
 }

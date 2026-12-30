@@ -86,7 +86,7 @@ fn apply_permission_probes(
     method: &str,
     result: &mut Value,
     accessibility: bool,
-    screen_recording: bool,
+    sources: dsh_cua_linux_driver::portal::CaptureSources,
     system_input: bool,
 ) {
     let permissions = if method == "permissionStatus" {
@@ -95,8 +95,11 @@ fn apply_permission_probes(
         &mut result["permissions"]
     };
     permissions["accessibility"] = json!(accessibility);
-    permissions["screenRecording"] = json!(screen_recording);
+    permissions["screenRecording"] = json!(sources.any());
     if method == "permissionStatus" {
+        // Only the Linux status extension can distinguish the two routes.
+        permissions["monitorCapture"] = json!(sources.monitor);
+        permissions["windowCapture"] = json!(sources.window);
         permissions["systemInput"] = json!(system_input);
     }
 }
@@ -139,11 +142,6 @@ fn main() -> io::Result<()> {
     }
     let mut input = BufReader::new(io::stdin());
     let config = Config::read(&mut input)?;
-    if !config.save_screen_capture_authorization
-        && dsh_cua_linux_driver::portal::forget_saved_restore_token().is_err()
-    {
-        eprintln!("Could not remove saved screen capture authorization");
-    }
     let mut display = current_visual::Display::new(config.save_screen_capture_authorization);
     let limit = config.max_response_bytes;
     let mut ui = dsh_cua_linux_driver::ui::events::Ui::new(config.indicator);
@@ -162,6 +160,10 @@ fn main() -> io::Result<()> {
             let Some(request) = request else {
                 return Ok(Value::Null);
             };
+            if let Some(persist) = request.capture_policy {
+                display.set_persistence(persist);
+                request.check()?;
+            }
             let params = &request.frame["params"];
             let mut pointer_hint: Option<dsh_cua_linux_driver::input::PointerHint> = None;
             let result = match (
@@ -185,7 +187,7 @@ fn main() -> io::Result<()> {
                     let mut result = dispatch(method)?;
                     let accessibility =
                         dsh_cua_linux_driver::atspi::roots(&mut worlds.current).is_some();
-                    let screen_recording = dsh_cua_linux_driver::portal::available();
+                    let sources = dsh_cua_linux_driver::portal::capture_sources();
                     let system_input = method == "permissionStatus"
                         && dsh_cua_linux_driver::uinput::available()
                         && dsh_cua_linux_driver::desktop::available(&|| request.check());
@@ -193,7 +195,7 @@ fn main() -> io::Result<()> {
                         method,
                         &mut result,
                         accessibility,
-                        screen_recording,
+                        sources,
                         system_input,
                     );
                     Ok(result)
@@ -331,41 +333,36 @@ mod tests {
 
     #[test]
     fn permission_probes_are_independent() {
-        let mut status = dispatch("permissionStatus").unwrap();
-        apply_permission_probes("permissionStatus", &mut status, false, true, true);
-        assert_eq!(
-            status,
-            json!({
-                "platform": "linux",
-                "helper": {"name": "AT-SPI"},
-                "accessibility": false,
-                "screenRecording": true,
-                "systemInput": true,
-            })
-        );
+        use dsh_cua_linux_driver::portal::CaptureSources;
+        for (monitor, window) in [(true, false), (false, true), (true, true), (false, false)] {
+            let sources = CaptureSources { monitor, window };
+            for (ax, input) in [(true, false), (false, true)] {
+                let mut status = dispatch("permissionStatus").unwrap();
+                apply_permission_probes("permissionStatus", &mut status, ax, sources, input);
+                assert_eq!(
+                    status,
+                    json!({
+                        "platform": "linux",
+                        "helper": {"name": "AT-SPI"},
+                        "accessibility": ax,
+                        "screenRecording": monitor || window,
+                        "monitorCapture": monitor,
+                        "windowCapture": window,
+                        "systemInput": input,
+                    })
+                );
 
-        let mut capabilities = dispatch("getCapabilities").unwrap();
-        apply_permission_probes("getCapabilities", &mut capabilities, false, true, true);
-        assert_eq!(
-            capabilities,
-            json!({
-                "permissions": {"accessibility": false, "screenRecording": true},
-                "sessionLocked": null,
-            })
-        );
-
-        let mut status = dispatch("permissionStatus").unwrap();
-        apply_permission_probes("permissionStatus", &mut status, true, false, false);
-        assert_eq!(
-            status,
-            json!({
-                "platform": "linux",
-                "helper": {"name": "AT-SPI"},
-                "accessibility": true,
-                "screenRecording": false,
-                "systemInput": false,
-            })
-        );
+                let mut caps = dispatch("getCapabilities").unwrap();
+                apply_permission_probes("getCapabilities", &mut caps, ax, sources, input);
+                assert_eq!(
+                    caps,
+                    json!({
+                        "permissions": {"accessibility": ax, "screenRecording": monitor || window},
+                        "sessionLocked": null,
+                    })
+                );
+            }
+        }
     }
 
     #[test]

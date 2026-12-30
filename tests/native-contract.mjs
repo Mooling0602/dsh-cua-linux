@@ -50,6 +50,8 @@ async function check(options, requests, env = {}) {
 
 for (const input of ['', '{}\n', hello(defaults).replace('"protocol":1', '"protocol":2'),
   hello({ ...defaults, capture: 'off' }), hello(defaults) + hello(defaults),
+  hello(defaults) + '{"type":"capturePolicy","saveScreenCaptureAuthorization":"false"}\n',
+  hello(defaults) + '{"type":"capturePolicy","saveScreenCaptureAuthorization":true,"id":"bad"}\n',
   hello({ ...defaults, virtualScreen: { width: 1280, height: 720 } }),
   hello({ ...defaults, preview: true })]) {
   const failed = spawnSync(driver, [], { input, env: {}, timeout: 5000 })

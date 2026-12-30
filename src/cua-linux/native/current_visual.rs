@@ -8,7 +8,7 @@ use crate::{
     atspi::Bus,
     capture::{self, Check, Frame, Placement},
     desktop::{self, Window},
-    portal::{OutputInfo, OutputSession},
+    portal::{forget_saved_restore_token, OutputInfo, OutputSession},
     tree::Snapshot,
     world::{digest, nonce, Application, Target, WorldId, Worlds},
 };
@@ -99,9 +99,28 @@ pub struct Display {
 
 impl Display {
     pub fn new(persist: bool) -> Self {
+        if !persist {
+            Self::forget_token();
+        }
         Self {
             session: None,
             persist,
+        }
+    }
+
+    /// An already selected output stays open. Only future opens use this policy.
+    pub fn set_persistence(&mut self, persist: bool) {
+        if self.persist != persist {
+            self.persist = persist;
+            if !persist {
+                Self::forget_token();
+            }
+        }
+    }
+
+    fn forget_token() {
+        if forget_saved_restore_token().is_err() {
+            eprintln!("Could not remove saved screen capture authorization");
         }
     }
 }

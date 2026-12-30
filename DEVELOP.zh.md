@@ -64,7 +64,7 @@ Linux 路由只由发现接口返回的应用 id 承载。`listApps` 返回带 `
 
 ### 原生通道
 
-[src/native-runtime.ts](src/cua-linux/src/native-runtime.ts) 为每个 Agent 或权限查询启动一个 helper。其 stdin 第一行是私有 `{"type":"hello","protocol":1,"config":{...}}`，包含 Linux 限制、`indicator` 和 `saveScreenCaptureAuthorization`。`simulateUserInput` 在通道启动前就被拒绝，绝不会进入 hello 帧。启动帧上限为包含换行在内的 8192 字节，且不产生回复。后续帧使用共享 `NativeClient` JSONL 协议，同一时间只有一个在途请求。取消或断开时清理拥有的资源并使观察失效，而不是重放请求。
+[src/native-runtime.ts](src/cua-linux/src/native-runtime.ts) 为每个 Agent 或权限查询启动一个 helper。其 stdin 第一行是私有 `{"type":"hello","protocol":1,"config":{...}}`，包含 Linux 限制、`indicator` 和 `saveScreenCaptureAuthorization`。`simulateUserInput` 在通道启动前就被拒绝，绝不会进入 hello 帧。启动帧上限为包含换行在内的 8192 字节，且不产生回复。通道在 `NativeClient` 每次写入前读取动态偏好。若有变化，在原样转发 JSONL 帧前先写一行私有 `{"type":"capturePolicy","saveScreenCaptureAuthorization":false}`（或 `true`），无需回复。读取线程在取消请求后仍保留最新策略，工作线程在分派前应用该策略。同一时间仍只有一个在途请求。取消或断开时清理拥有的资源并使观察失效，而不是重放请求。
 
 ## 原生不变量
 
@@ -81,7 +81,7 @@ Linux 路由只由发现接口返回的应用 id 承载。`listApps` 返回带 `
 
 AT-SPI 发现与动作使用已登录用户的可访问性注册表。捕获使用 XDG Portal 窗口专用选择器逐次截图；成功的 Portal 像素不是坐标权威。在完整 X11 会话中，无歧义的 EWMH 放置可替换返回行中的工具包本地窗口边界。没有权威全局放置的 Wayland 会话保持原报告值。
 
-刻意保持粗粒度的当前桌面视觉路径从公开的 Wlroots 或 EWMH 管理接口发现新鲜的标题/应用 ID 定位器。选择 `visual:` id 只保存路由提示。目标暴露一个显示观察表面；首次成功捕获使用 Portal 显示器选择器，在同一 driver 连接中复用该 ScreenCast 会话，并记录所选输出的合成器空间矩形与显示尺寸。像素和输入都是尽力而为：driver 绝不声称某个应用拥有所选输出。可选的 `saveScreenCaptureAuthorization` 标志只通过关闭、私有、锁串行化的所有者发送 Portal 的 `persist_mode` 和恢复令牌。禁用它尝试删除本地文件；Portal 仍可提示或撤销。
+刻意保持粗粒度的当前桌面视觉路径从公开的 Wlroots 或 EWMH 管理接口发现新鲜的标题/应用 ID 定位器。选择 `visual:` id 只保存路由提示。目标暴露一个显示观察表面；首次成功捕获使用 Portal 显示器选择器，在同一 driver 连接中复用该 ScreenCast 会话，并记录所选输出的合成器空间矩形与显示尺寸。像素和输入都是尽力而为：driver 绝不声称某个应用拥有所选输出。可选的 `saveScreenCaptureAuthorization` 标志只通过关闭、私有、锁串行化的所有者发送 Portal 的 `persist_mode` 和恢复令牌。驱动在启动时发现已关闭保存或观察到开关从开变为关时尝试清理本地文件。锁竞争或文件系统错误可能导致删除失败，但不会重新开启保存。
 
 严格 AT-SPI 输入需要权威前台状态，并在每次调用中显式传入 `useSystemInput: true`。共享 0.4 默认允许系统输入请求，除非另有配置，首次显式请求会询问许可；如果配置或 profile 禁止请求，共享 schema 与 driver 都会失败关闭。Driver 在验证后惰性打开 `/dev/uinput`，并在设备发现后重新验证前台。当前桌面不支持 `typeText`，因为共享接口没有逐调用的系统输入标志；`paste`、`scroll`、`drag` 与 `selectText` 也不被宣告。`simulateUserInput: true` 会被拒绝，而不是静默模拟。视觉输入是显式系统输入批准后的全局 `uinput`：键盘送往当前焦点；绝对指针移动/点击使用新鲜所选输出帧与可读全局布局。相对 `moveBy` 二者都不需要，但要求当前 grant/epoch 的显示窗口 id；AT-SPI `moveBy` 要求所选行是权威前台目标。两条路由都无法限制在提示应用内，且 `systemPointerMoved` 报告请求的非零移动，而不是最终指针位置。共享 0.4 可在已批准的 `moveBy` 派发前用所选 `windowId` 调用 `activate`；Linux 只选择该可见 AT-SPI 行，或要求当前视觉显示窗口 id。绝不声称应用隔离或重放不确定输入。
 

@@ -23,6 +23,7 @@ pub struct Limits {
 
 pub struct Request {
     pub frame: Value,
+    pub capture_policy: Option<bool>,
     cancelled: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
     deadline: Instant,
@@ -50,6 +51,9 @@ fn read(
     config: Limits,
 ) -> io::Result<()> {
     let mut active: Option<(String, Arc<AtomicBool>)> = None;
+    // Retain the latest override even if the accompanying request is cancelled
+    // before dispatch. None keeps the initial policy from hello.
+    let mut capture_policy = None;
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -57,6 +61,15 @@ fn read(
         }
         let frame: Value =
             serde_json::from_str(&line).map_err(|_| invalid("invalid JSON frame"))?;
+        if frame["type"] == "capturePolicy" {
+            capture_policy = Some(
+                frame["saveScreenCaptureAuthorization"]
+                    .as_bool()
+                    .filter(|_| frame.as_object().is_some_and(|fields| fields.len() == 2))
+                    .ok_or_else(|| invalid("invalid capture policy"))?,
+            );
+            continue;
+        }
         if frame["type"] == "cancel" {
             if let Some((id, flag)) = &active {
                 if frame["id"].is_null() || frame["id"] == *id {
@@ -90,6 +103,7 @@ fn read(
             .ok_or_else(|| invalid("invalid timeout"))?;
         tx.send(Request {
             frame,
+            capture_policy,
             cancelled,
             stopping: stop.clone(),
             deadline,
@@ -159,6 +173,11 @@ mod tests {
                     let Some(req) = req else {
                         return Ok(Value::Null);
                     };
+                    if req.frame["id"] == "two" {
+                        assert_eq!(req.capture_policy, Some(false));
+                        return Ok(Value::Null);
+                    }
+                    assert_eq!(req.capture_policy, None);
                     ready.send(()).unwrap();
                     loop {
                         req.check()?;
@@ -170,12 +189,20 @@ mod tests {
         host.write_all(b"{\"id\":\"one\",\"method\":\"block\",\"params\":{}}\n")
             .unwrap();
         started.recv_timeout(Duration::from_secs(1)).unwrap();
+        host.write_all(b"{\"type\":\"capturePolicy\",\"saveScreenCaptureAuthorization\":false}\n")
+            .unwrap();
         host.write_all(b"{\"id\":\"one\",\"type\":\"cancel\"}\n")
             .unwrap();
         let mut response = String::new();
         BufReader::new(&host).read_line(&mut response).unwrap();
         let value: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(value["error"]["code"], "NATIVE_CANCELLED");
+        host.write_all(b"{\"id\":\"two\",\"method\":\"probe\",\"params\":{}}\n")
+            .unwrap();
+        response.clear();
+        BufReader::new(&host).read_line(&mut response).unwrap();
+        let value: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(value, serde_json::json!({"id":"two","result":null}));
         drop(host);
         thread.join().unwrap().unwrap();
     }

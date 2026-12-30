@@ -1,4 +1,4 @@
-// The seam only uses this Node built-in. Keeping the contract to the used
+// The seam only uses a few Node built-ins. Keeping the contract to the used
 // surface lets TypeScript check it with the Nix compiler alone, without a
 // network-installed @types/node tree. Upstream package declarations are
 // checked with skipLibCheck because they also refer to Node stream types.
@@ -13,9 +13,20 @@ declare module 'node:path' {
 
 declare module 'node:buffer' {
   export const Buffer: {
-    from(value: string, encoding?: 'utf8' | 'base64url' | 'hex'): {
+    concat(chunks: readonly Uint8Array[]): Uint8Array
+    from(value: string, encoding?: 'utf8' | 'base64url' | 'hex'): Uint8Array & {
       toString(encoding?: 'utf8' | 'base64url' | 'hex'): string
     }
+  }
+}
+
+declare module 'node:stream' {
+  type WriteCallback = (error?: Error | null) => void
+  export class Writable {
+    constructor(options: { write(frame: Uint8Array, encoding: string, callback: WriteCallback): void })
+    write(data: string | Uint8Array, callback?: WriteCallback): boolean
+    on(event: 'error', listener: (error: Error) => void): this
+    destroy(error?: Error): this
   }
 }
 

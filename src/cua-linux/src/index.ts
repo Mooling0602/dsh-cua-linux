@@ -35,7 +35,7 @@ export interface Config extends CuaConfig {
   /** Enables the optional indicator helper. Its failures never change an operation result. */
   indicator: boolean
   /** Allows the driver to keep Portal's opaque restore token for later visual captures. */
-  saveScreenCaptureAuthorization: boolean
+  saveScreenCaptureAuthorization: { get(): boolean }
 }
 
 /** Validate Linux capture and indicator settings before installing the provider. */
@@ -46,7 +46,8 @@ export const Config = Schema.object({
   indicator: Schema.boolean().default(true),
   saveScreenCaptureAuthorization: Schema.boolean()
     .description('保存屏幕捕获授权')
-    .default(false),
+    .default(false)
+    .volatile(),
 }) satisfies Schema<Record<string, unknown>, Config>
 
 /**
